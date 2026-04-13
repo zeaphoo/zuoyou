@@ -6,7 +6,7 @@ mod models;
 mod routes;
 mod state;
 
-use axum::{routing::{get, post, put, delete, any}, Router};
+use axum::{routing::{get, post, any}, Router};
 use crate::auth::{generate_random_password, hash_password, save_admin_password};
 use sqlx::SqlitePool;
 use std::sync::Arc;
@@ -67,7 +67,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("Listening on {}", addr);
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app.into_make_service()).await?;
 
     Ok(())
 }
@@ -110,20 +110,17 @@ fn create_router(state: AppState) -> Router {
         // Dashboard
         .route("/api/dashboard", get(routes::get_dashboard))
         // Agents CRUD
-        .route("/api/agents", get(routes::list_agents))
-        .route("/api/agents", post(routes::create_agent))
-        .route("/api/agents/:id", get(routes::get_agent))
-        .route("/api/agents/:id", put(routes::update_agent))
-        .route("/api/agents/:id", delete(routes::delete_agent))
-        .route("/api/agents/:id/freqtrade/start", post(routes::freqtrade_start))
-        .route("/api/agents/:id/freqtrade/stop", post(routes::freqtrade_stop))
-        .route("/api/agents/:id/freqtrade/status", get(routes::freqtrade_status))
+        .route("/api/agents", get(routes::list_agents).post(routes::create_agent))
+        .route("/api/agents/{id}", get(routes::get_agent).put(routes::update_agent).delete(routes::delete_agent))
+        .route("/api/agents/{id}/freqtrade/start", post(routes::freqtrade_start))
+        .route("/api/agents/{id}/freqtrade/stop", post(routes::freqtrade_stop))
+        .route("/api/agents/{id}/freqtrade/status", get(routes::freqtrade_status))
         // Trades
         .route("/api/trades", get(routes::get_trades))
-        .route("/api/agents/:id/trades", get(routes::get_agent_trades_handler))
-        .route("/api/agents/:id/performance", get(routes::get_agent_performance_handler))
+        .route("/api/agents/{id}/trades", get(routes::get_agent_trades_handler))
+        .route("/api/agents/{id}/performance", get(routes::get_agent_performance_handler))
         // Freqtrade API Proxy (for zuoyou-ui integration)
-        .route("/api/agents/:id/ft/*path", any(routes::proxy_freqtrade));
+        .route("/api/agents/{id}/ft/*path", any(routes::proxy_freqtrade));
 
     // Serve static files from web/dist
     let static_files = ServeDir::new("web/dist")

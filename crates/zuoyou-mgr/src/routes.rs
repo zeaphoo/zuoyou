@@ -1,8 +1,9 @@
 use axum::{
-    extract::{Path, State, Request},
-    http::{StatusCode, Method, HeaderMap},
+    extract::{Path, State},
+    http::{StatusCode, Method, HeaderMap, Request},
     response::IntoResponse,
     Json,
+    body::Body,
 };
 use crate::db;
 use crate::models::*;
@@ -252,7 +253,7 @@ pub async fn proxy_freqtrade(
     Path((agent_id, path)): Path<(String, String)>,
     method: Method,
     _headers: HeaderMap,
-    _request: Request,
+    _request: Request<Body>,
 ) -> impl IntoResponse {
     tracing::warn!(
         "Freqtrade API proxy called: agent_id={}, path={}, method={}",
