@@ -1,0 +1,45 @@
+[package]
+name = "zuoyou-mgr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zuoyou Manager - Trading bot management dashboard"
+
+[dependencies]
+# Web framework
+axum = { version = "0.7", features = ["macros"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+
+# Database
+sqlx = { workspace = true, features = ["runtime-tokio", "sqlite", "migrate"] }
+
+# Async runtime
+tokio = { workspace = true }
+
+# Serialization
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Error handling and logging
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+# HTTP client
+reqwest = { workspace = true, features = ["json"] }
+
+# Command parsing
+shlex = "1"
+
+# Time
+time = { workspace = true }
+chrono = { version = "0.4", features = ["serde"] }
+
+# Utilities
+uuid = { workspace = true }
+
+# Authentication
+bcrypt = "0.15"
+jsonwebtoken = "9"
+rand = "0.8"

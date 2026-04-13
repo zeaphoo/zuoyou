@@ -1,0 +1,26 @@
+{
+  "exchange": {
+    "name": "binance",
+    "sandbox": false,
+    "key": "",
+    "secret": ""
+  },
+  "stake_currency": "USDT",
+  "stake_amount": "100",
+  "max_open_trades": 3,
+  "dry_run": true,
+  "dry_run_wallet": 1000.0,
+  "strategy": "SampleStrategy",
+  "timeframe": "5m",
+  "datadir": "user_data/data",
+  "db_url": "sqlite:///user_data/tradesv3.sqlite",
+  "whitelist": [
+    "BTC/USDT",
+    "ETH/USDT"
+  ],
+  "api_server": {
+    "enabled": false,
+    "listen_ip_address": "127.0.0.1",
+    "listen_port": 8080
+  }
+}

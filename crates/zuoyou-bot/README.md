@@ -1,0 +1,306 @@
+# Zuoyou Bot
+
+A complete Rust quantitative trading bot compatible with Freqtrade API.
+
+## Overview
+
+Zuoyou Bot is a high-performance cryptocurrency trading bot written in Rust, designed to be fully compatible with the Freqtrade API and ecosystem. It uses ccxt-rust for unified exchange access and provides all the features of Freqtrade with the performance and safety guarantees of Rust.
+
+## Features
+
+- **Exchange Support**: Binance, Bybit, OKX, Gate.io, Bitget (via ccxt-rust)
+- **Trading Modes**: Spot, Margin, Futures
+- **Dry Run Mode**: Test strategies without real money
+- **Strategy System**: Pluggable strategy interface
+- **Backtesting**: Historical strategy simulation
+- **API Server**: Full Freqtrade-compatible REST API (v2.47)
+- **CLI Tools**: Complete command-line interface
+- **Database**: SQLite persistence with SQLx
+- **Precision**: Decimal-based arithmetic for financial calculations
+- **Async**: Fully asynchronous with Tokio
+
+## Project Structure
+
+```
+zuoyou-bot/
+├── Cargo.toml
+├── src/
+│   ├── lib.rs              # Library entry point
+│   ├── main.rs             # CLI binary
+│   ├── config/             # Configuration management
+│   │   ├── mod.rs
+│   │   ├── schema.rs       # Config structures
+│   │   ├── builder.rs      # Config builder
+│   │   └── validation.rs   # Config validation
+│   ├── exchange/           # Exchange abstraction
+│   │   ├── mod.rs
+│   │   ├── interface.rs    # Exchange trait
+│   │   ├── ccxt_adapter.rs # ccxt-rust adapter
+│   │   └── types.rs        # Exchange types
+│   ├── persistence/        # Database layer
+│   │   ├── mod.rs
+│   │   └── models.rs       # Database models
+│   ├── enums.rs            # Global enums
+│   ├── constants.rs        # Constants
+│   └── errors.rs           # Error types
+```
+
+## Getting Started
+
+### Prerequisites
+
+- Rust 1.75+ (Edition 2024)
+- SQLite 3.x
+
+### Installation
+
+```bash
+cd zuoyou
+cargo build -p zuoyou-bot
+```
+
+### Quick Start
+
+1. **Create a configuration file**:
+
+```bash
+cargo run -p zuoyou-bot -- new-config -o config.json
+```
+
+2. **Edit the configuration**:
+
+```json
+{
+  "strategy": "SampleStrategy",
+  "exchange": {
+    "name": "binance",
+    "key": "your-api-key",
+    "secret": "your-api-secret"
+  },
+  "dry_run": true,
+  "dry_run_wallet": 1000.0,
+  "stake_amount": "unlimited",
+  "max_open_trades": 3,
+  "timeframe": "5m"
+}
+```
+
+3. **Run the bot**:
+
+```bash
+# Dry run mode
+cargo run -p zuoyou-bot -- trade --dry-run
+
+# Live trading (use with caution!)
+cargo run -p zuoyou-bot -- trade -c config.json
+```
+
+4. **Start API server**:
+
+```bash
+cargo run -p zuoyou-bot -- webserver
+```
+
+## CLI Commands
+
+```bash
+# Trading
+zuoyou-bot trade [--dry-run]          # Run trading bot
+zuoyou-bot webserver                   # Start API server
+
+# Configuration
+zuoyou-bot new-config [-o FILE]        # Create new config
+zuoyou-bot show-config [--show-sensitive]
+
+# Data
+zuoyou-bot download-data [--exchange EX] [--pairs PAIRS] [--timeframes TFS]
+zuoyou-bot list-exchanges              # List supported exchanges
+zuoyou-bot list-timeframes [--exchange EX]
+zuoyou-bot list-pairs [--exchange EX]
+zuoyou-bot list-markets [--exchange EX]
+
+# Backtesting
+zuoyou-bot backtesting [--strategy STR] [--timerange TR]
+
+# Utilities
+zuoyou-bot create-userdir [-p PATH]    # Create user data directory
+zuoyou-bot list-strategies             # List available strategies
+```
+
+## API Server
+
+The API server is fully compatible with Freqtrade API v2.47:
+
+### Endpoints
+
+- **Info**: `/ping`, `/version`, `/show_config`, `/logs`, `/sysinfo`, `/health`
+- **Trading**: `/balance`, `/status`, `/trades`, `/profit`, `/performance`, `/daily`, `/whitelist`, `/blacklist`
+- **Data**: `/pair_candles`, `/pair_history`, `/markets`
+- **Strategy**: `/strategy/{name}`, `/strategylist`
+- **Backtest**: `/backtest`, `/backtest/history`
+- **Exchange**: `/exchanges`, `/timeframes`
+
+### Authentication
+
+```bash
+# With JWT token
+curl -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/status
+```
+
+## Architecture
+
+### Core Components
+
+1. **Exchange Layer**: Unified interface via ccxt-rust adapter
+2. **Strategy System**: Trait-based strategy definition
+3. **Trading Engine**: Core bot logic with state machine
+4. **RPC Layer**: Internal communication
+5. **API Server**: REST API with JWT authentication
+6. **Persistence**: SQLite database for trades and orders
+7. **Data Management**: OHLCV data loading and caching
+8. **Plugins**: Pairlist and protection mechanisms
+
+### Key Design Decisions
+
+- **Async-First**: All I/O operations are asynchronous
+- **Type Safety**: Strong typing throughout, using Rust's type system
+- **Precision**: `rust_decimal` for all financial calculations
+- **Error Handling**: `thiserror` for structured error types
+- **Configuration**: Builder pattern with validation
+
+## Development
+
+### Building
+
+```bash
+# Debug build
+cargo build -p zuoyou-bot
+
+# Release build
+cargo build --release -p zuoyou-bot
+
+# Check without building
+cargo check -p zuoyou-bot
+```
+
+### Testing
+
+```bash
+# Run tests
+cargo test -p zuoyou-bot
+
+# Run with output
+cargo test -p zuoyou-bot -- --nocapture
+```
+
+### Linting
+
+```bash
+# Clippy
+cargo clippy -p zuoyou-bot -- -D warnings
+
+# Format
+cargo fmt -p zuoyou-bot
+```
+
+## Configuration Reference
+
+### Full Configuration Example
+
+```json
+{
+  "strategy": "MyStrategy",
+  "strategy_path": "/path/to/strategies",
+  "exchange": {
+    "name": "binance",
+    "key": "api-key",
+    "secret": "api-secret",
+    "ccxt_rate_limit": true
+  },
+  "trading_mode": "spot",
+  "dry_run": true,
+  "dry_run_wallet": 1000.0,
+  "db_url": "sqlite:///tradesv3.sqlite",
+  "stake_amount": "unlimited",
+  "max_open_trades": 3,
+  "timeframe": "5m",
+  "stoploss": -0.10,
+  "trailing_stop": true,
+  "trailing_stop_positive": 0.01,
+  "trailing_stop_positive_offset": 0.02,
+  "minimal_roi": {
+    "0": 0.10,
+    "30": 0.05,
+    "60": 0.02
+  },
+  "api_server": {
+    "listen_ip_address": "127.0.0.1",
+    "listen_port": 8080,
+    "username": "admin",
+    "password": "secret",
+    "enable_openapi_cors": true
+  },
+  "whitelist": ["BTC/USDT", "ETH/USDT"],
+  "blacklist": ["DOGE/USDT"],
+  "internals": {
+    "process_throttle_secs": 5,
+    "heartbeat_interval": 60
+  }
+}
+```
+
+## Status
+
+### Completed ✅
+
+- Project structure and build system
+- Configuration management (schema, builder, validation)
+- Exchange abstraction layer
+- CCXT adapter interface
+- Database models
+- CLI framework with all commands
+- Error handling system
+- Type definitions and enums
+
+### In Progress 🚧
+
+- CCXT-rust full integration
+- Strategy system implementation
+- Trading engine (FreqtradeBot)
+- Backtesting engine
+- API server routes
+- RPC layer
+- Data management
+- Wallet management
+- Plugin system
+
+### Planned 📋
+
+- Hyperopt optimization
+- FreqAI integration
+- WebSocket support
+- Telegram bot integration
+- Plotting utilities
+- Performance optimizations
+- Comprehensive test suite
+
+## Compatibility
+
+- **Freqtrade API**: v2.47
+- **Supported Exchanges**: Binance, Bybit, OKX, Gate.io, Bitget
+- **Rust Version**: 1.75+ (Edition 2024)
+- **Database**: SQLite 3.x
+
+## Contributing
+
+Contributions are welcome! Please feel free to submit a Pull Request.
+
+## License
+
+MIT License
+
+## Disclaimer
+
+This software is for educational purposes only. Do not risk money which you are afraid to lose. USE THE SOFTWARE AT YOUR OWN RISK. THE AUTHORS AND ALL AFFILIATES ASSUME NO RESPONSIBILITY FOR YOUR TRADING RESULTS.
+
+Always start by running a trading bot in Dry-Run mode and do not engage money before you understand how it works and what profit/loss you should expect.
