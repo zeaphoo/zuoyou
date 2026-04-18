@@ -1,6 +1,6 @@
 pub mod state;
-pub mod zuoyou_bot;
+pub mod core;
 pub mod worker;
 
-pub use zuoyou_bot::ZuoyouBot;
+pub use core::ZuoyouTrade;
 pub use worker::WorkerManager;

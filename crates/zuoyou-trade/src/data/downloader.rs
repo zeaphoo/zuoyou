@@ -425,8 +425,10 @@ impl DataDownloader {
                 for file_entry in fs::read_dir(&pair_dir)? {
                     let file = file_entry?;
                     let path = file.path();
-                    if path.extension().and_then(|s| s.to_str()) == Some("json")
-                        && let Ok(metadata) = file.metadata() {
+                    if matches!(
+                        path.extension().and_then(|s| s.to_str()),
+                        Some("json") | Some("csv") | Some("feather") | Some("parquet")
+                    ) && let Ok(metadata) = file.metadata() {
                             files.push(DataFile {
                                 pair: pair_dir.file_name()
                                     .and_then(|s| s.to_str())

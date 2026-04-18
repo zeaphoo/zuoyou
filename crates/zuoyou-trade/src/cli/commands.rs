@@ -207,7 +207,7 @@ pub async fn run_download_data(args: DownloadDataArgs, config_path: Option<&std:
         timeframes,
         timerange,
         datadir: config.datadir.clone().unwrap_or_else(|| "user_data/data".to_string()),
-        data_format: "json".to_string(),
+        data_format: config.dataformat_ohlcv.clone(),
         erase: args.erase,
         trading_mode: args.trading_mode.unwrap_or_else(|| "spot".to_string()),
         candle_types: if args.candle_types.is_empty() {

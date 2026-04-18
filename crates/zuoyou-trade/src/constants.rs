@@ -4,7 +4,7 @@
 pub const API_VERSION: f32 = 2.47;
 
 /// Documentation link
-pub const DOCS_LINK: &str = "https://zuoyou-bot.readthedocs.io";
+pub const DOCS_LINK: &str = "https://zuoyou-trade.readthedocs.io";
 
 /// Default configuration file name
 pub const DEFAULT_CONFIG: &str = "config.json";

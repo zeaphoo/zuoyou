@@ -10,7 +10,7 @@ use tokio::sync::RwLock;
 use tracing::{info, warn};
 
 use crate::config::Config;
-use crate::bot::ZuoyouBot;
+use crate::trade::ZuoyouTrade;
 use crate::api_server::websocket::WsHub;
 use crate::persistence::trade::TradeRepository;
 
@@ -19,7 +19,7 @@ pub struct ApiState {
     pub config: Config,
     pub running: Arc<RwLock<bool>>,
     pub ws_hub: Arc<WsHub>,
-    pub bot: Option<Arc<RwLock<ZuoyouBot>>>,
+    pub bot: Option<Arc<RwLock<ZuoyouTrade>>>,
     pub trade_repository: Option<TradeRepository>,
 }
 
@@ -28,7 +28,7 @@ pub async fn start_api_server(
     config: Config,
     host: &str,
     port: u16,
-    bot: Option<Arc<RwLock<ZuoyouBot>>>,
+    bot: Option<Arc<RwLock<ZuoyouTrade>>>,
     trade_repository: Option<TradeRepository>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let addr = format!("{}:{}", host, port);

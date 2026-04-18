@@ -878,7 +878,7 @@ export const useBotStore = create(
       },
     }),
     {
-      name: 'zuoyou-bot-storage',
+      name: 'zuoyou-trade-storage',
       partialize: (state) => ({
         bots: Object.fromEntries(
           Object.entries(state.bots).map(([id, bot]) => [

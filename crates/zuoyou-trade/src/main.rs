@@ -1,7 +1,7 @@
 use clap::Parser;
-use zuoyou_bot::cli::{Cli, Commands};
-use zuoyou_bot::cli::commands::*;
-use zuoyou_bot::errors::Result;
+use zuoyou_trade::cli::{Cli, Commands};
+use zuoyou_trade::cli::commands::*;
+use zuoyou_trade::errors::Result;
 use tracing::info;
 
 #[tokio::main]
@@ -25,7 +25,7 @@ async fn main() -> Result<()> {
         .with_env_filter(log_level)
         .init();
     
-    info!("Zuoyou Bot v{} starting...", zuoyou_bot::constants::VERSION);
+    info!("Zuoyou Trade v{} starting...", zuoyou_trade::constants::VERSION);
     
     // Get config path from CLI
     let config_path = cli.config.first().map(|p| p.as_path());

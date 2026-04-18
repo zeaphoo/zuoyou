@@ -1,7 +1,7 @@
 use crate::config::Config;
 use crate::errors::Result;
 use crate::exchange::{CcxtAdapter, Exchange};
-use crate::bot::state::BotState;
+use crate::trade::state::BotState;
 use crate::persistence::models::{Trade, Order};
 use crate::persistence::trade::TradeRepository;
 use crate::strategy::IStrategy;
@@ -22,7 +22,7 @@ use tracing::{info, debug, error, warn};
 use chrono::{DateTime, Utc};
 
 /// Main trading bot
-pub struct ZuoyouBot {
+pub struct ZuoyouTrade {
     pub config: Config,
     pub state: BotState,
     exchange: Option<CcxtAdapter>,
@@ -39,9 +39,9 @@ pub struct ZuoyouBot {
     trade_repository: Option<TradeRepository>,
 }
 
-impl ZuoyouBot {
+impl ZuoyouTrade {
     pub fn new(config: Config) -> Result<Self> {
-        info!("Initializing ZuoyouBot...");
+        info!("Initializing ZuoyouTrade...");
         
         let exchange_config = config.exchange.clone();
         let exchange = CcxtAdapter::from_name(exchange_config)?;
@@ -72,7 +72,7 @@ impl ZuoyouBot {
     
     /// Start the bot
     pub async fn start(&mut self) -> Result<()> {
-        info!("Starting ZuoyouBot...");
+        info!("Starting ZuoyouTrade...");
         self.state.set_state(crate::enums::State::RUNNING);
         
         // Initialize exchange
@@ -123,7 +123,7 @@ impl ZuoyouBot {
     
     /// Stop the bot
     pub async fn stop(&mut self) -> Result<()> {
-        info!("Stopping ZuoyouBot...");
+        info!("Stopping ZuoyouTrade...");
         
         // Stop message processor
         if let Some(ref processor) = self.message_processor {
@@ -774,7 +774,7 @@ impl ZuoyouBot {
     
     /// Cleanup resources
     pub fn cleanup(&mut self) {
-        info!("Cleaning up ZuoyouBot...");
+        info!("Cleaning up ZuoyouTrade...");
     }
     
     // ============================================================================

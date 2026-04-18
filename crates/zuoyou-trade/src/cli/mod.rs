@@ -1,4 +1,4 @@
-/// CLI module for zuoyou-bot
+/// CLI module for zuoyou-trade
 /// 
 /// This module provides command-line interface functionality
 /// compatible with freqtrade's CLI.
@@ -11,8 +11,8 @@ use std::path::PathBuf;
 
 /// Main CLI structure
 #[derive(Parser, Debug)]
-#[command(name = "zuoyou-bot")]
-#[command(about = "Zuoyou Bot - A Rust quantitative trading bot compatible with Freqtrade")]
+#[command(name = "zuoyou-trade")]
+#[command(about = "Zuoyou Trade - A Rust quantitative trading bot compatible with Freqtrade")]
 #[command(version)]
 pub struct Cli {
     /// Configuration file(s)

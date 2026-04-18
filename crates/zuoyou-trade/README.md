@@ -1,10 +1,10 @@
-# Zuoyou Bot
+# Zuoyou Trade
 
 A complete Rust quantitative trading bot compatible with Freqtrade API.
 
 ## Overview
 
-Zuoyou Bot is a high-performance cryptocurrency trading bot written in Rust, designed to be fully compatible with the Freqtrade API and ecosystem. It uses ccxt-rust for unified exchange access and provides all the features of Freqtrade with the performance and safety guarantees of Rust.
+Zuoyou Trade is a high-performance cryptocurrency trading bot written in Rust, designed to be fully compatible with the Freqtrade API and ecosystem. It uses ccxt-rust for unified exchange access and provides all the features of Freqtrade with the performance and safety guarantees of Rust.
 
 ## Features
 
@@ -22,7 +22,7 @@ Zuoyou Bot is a high-performance cryptocurrency trading bot written in Rust, des
 ## Project Structure
 
 ```
-zuoyou-bot/
+zuoyou-trade/
 ├── Cargo.toml
 ├── src/
 │   ├── lib.rs              # Library entry point
@@ -56,7 +56,7 @@ zuoyou-bot/
 
 ```bash
 cd zuoyou
-cargo build -p zuoyou-bot
+cargo build -p zuoyou-trade
 ```
 
 ### Quick Start
@@ -64,7 +64,7 @@ cargo build -p zuoyou-bot
 1. **Create a configuration file**:
 
 ```bash
-cargo run -p zuoyou-bot -- new-config -o config.json
+cargo run -p zuoyou-trade -- new-config -o config.json
 ```
 
 2. **Edit the configuration**:
@@ -89,42 +89,42 @@ cargo run -p zuoyou-bot -- new-config -o config.json
 
 ```bash
 # Dry run mode
-cargo run -p zuoyou-bot -- trade --dry-run
+cargo run -p zuoyou-trade -- trade --dry-run
 
 # Live trading (use with caution!)
-cargo run -p zuoyou-bot -- trade -c config.json
+cargo run -p zuoyou-trade -- trade -c config.json
 ```
 
 4. **Start API server**:
 
 ```bash
-cargo run -p zuoyou-bot -- webserver
+cargo run -p zuoyou-trade -- webserver
 ```
 
 ## CLI Commands
 
 ```bash
 # Trading
-zuoyou-bot trade [--dry-run]          # Run trading bot
-zuoyou-bot webserver                   # Start API server
+zuoyou-trade trade [--dry-run]          # Run trading bot
+zuoyou-trade webserver                   # Start API server
 
 # Configuration
-zuoyou-bot new-config [-o FILE]        # Create new config
-zuoyou-bot show-config [--show-sensitive]
+zuoyou-trade new-config [-o FILE]        # Create new config
+zuoyou-trade show-config [--show-sensitive]
 
 # Data
-zuoyou-bot download-data [--exchange EX] [--pairs PAIRS] [--timeframes TFS]
-zuoyou-bot list-exchanges              # List supported exchanges
-zuoyou-bot list-timeframes [--exchange EX]
-zuoyou-bot list-pairs [--exchange EX]
-zuoyou-bot list-markets [--exchange EX]
+zuoyou-trade download-data [--exchange EX] [--pairs PAIRS] [--timeframes TFS]
+zuoyou-trade list-exchanges              # List supported exchanges
+zuoyou-trade list-timeframes [--exchange EX]
+zuoyou-trade list-pairs [--exchange EX]
+zuoyou-trade list-markets [--exchange EX]
 
 # Backtesting
-zuoyou-bot backtesting [--strategy STR] [--timerange TR]
+zuoyou-trade backtesting [--strategy STR] [--timerange TR]
 
 # Utilities
-zuoyou-bot create-userdir [-p PATH]    # Create user data directory
-zuoyou-bot list-strategies             # List available strategies
+zuoyou-trade create-userdir [-p PATH]    # Create user data directory
+zuoyou-trade list-strategies             # List available strategies
 ```
 
 ## API Server
@@ -174,33 +174,33 @@ curl -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/status
 
 ```bash
 # Debug build
-cargo build -p zuoyou-bot
+cargo build -p zuoyou-trade
 
 # Release build
-cargo build --release -p zuoyou-bot
+cargo build --release -p zuoyou-trade
 
 # Check without building
-cargo check -p zuoyou-bot
+cargo check -p zuoyou-trade
 ```
 
 ### Testing
 
 ```bash
 # Run tests
-cargo test -p zuoyou-bot
+cargo test -p zuoyou-trade
 
 # Run with output
-cargo test -p zuoyou-bot -- --nocapture
+cargo test -p zuoyou-trade -- --nocapture
 ```
 
 ### Linting
 
 ```bash
 # Clippy
-cargo clippy -p zuoyou-bot -- -D warnings
+cargo clippy -p zuoyou-trade -- -D warnings
 
 # Format
-cargo fmt -p zuoyou-bot
+cargo fmt -p zuoyou-trade
 ```
 
 ## Configuration Reference
