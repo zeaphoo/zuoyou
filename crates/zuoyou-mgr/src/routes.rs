@@ -1,11 +1,14 @@
 use axum::{
-    extract::{Path, State},
-    http::{StatusCode, Method, HeaderMap, Request},
+    body::Body,
+    extract::{Path, Query, State},
+    http::{HeaderMap, Method, Request, StatusCode},
     response::IntoResponse,
     Json,
-    body::Body,
 };
+use serde::Deserialize;
+
 use crate::db;
+use crate::freqtrade::FtRestClient;
 use crate::models::*;
 use crate::state::AppState;
 
@@ -278,4 +281,109 @@ pub async fn proxy_freqtrade(
     });
     
     (StatusCode::NOT_IMPLEMENTED, Json(placeholder_response))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LogsQuery {
+    pub limit: Option<i64>,
+}
+
+/// Typed endpoint for freqtrade logs: `GET /api/agents/:id/logs?limit=N`.
+pub async fn freqtrade_logs(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<LogsQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let client = ft_client_for(&state, &id).await?;
+    let logs = client
+        .logs(q.limit)
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("freqtrade: {e}")))?
+        .unwrap_or(serde_json::json!({ "logs": [] }));
+    Ok(Json(logs))
+}
+
+/// Typed endpoint: open trades of the agent's freqtrade instance.
+/// Maps to freqtrade's `/api/v1/status`.
+pub async fn freqtrade_open_trades(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let client = ft_client_for(&state, &id).await?;
+    let trades = client
+        .status()
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("freqtrade: {e}")))?
+        .unwrap_or(serde_json::Value::Array(vec![]));
+    Ok(Json(trades))
+}
+
+/// Typed endpoint: wallet balance of the agent's freqtrade instance.
+pub async fn freqtrade_balance(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let client = ft_client_for(&state, &id).await?;
+    let balance = client
+        .balance()
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("freqtrade: {e}")))?
+        .unwrap_or(serde_json::json!({}));
+    Ok(Json(balance))
+}
+
+/// Typed endpoint: cumulative profit of the agent's freqtrade instance.
+pub async fn freqtrade_profit(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let client = ft_client_for(&state, &id).await?;
+    let profit = client
+        .profit()
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("freqtrade: {e}")))?
+        .unwrap_or(serde_json::json!({}));
+    Ok(Json(profit))
+}
+
+/// Build a freqtrade REST client for the given agent id by parsing its
+/// `config` JSON. Returns an HTTP-appropriate error if the agent doesn't
+/// exist or doesn't have a REST config.
+async fn ft_client_for(
+    state: &AppState,
+    id: &str,
+) -> Result<FtRestClient, (StatusCode, String)> {
+    let agent = db::get_agent_by_id(&state.pool, id)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or_else(|| (StatusCode::NOT_FOUND, "Agent not found".to_string()))?;
+
+    let (server_url, username, password) =
+        parse_api_config(agent.config.as_deref()).ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                "Agent has no freqtrade REST config (expected server_url in agent.config)"
+                    .to_string(),
+            )
+        })?;
+
+    FtRestClient::new_default(server_url, username, password)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("ft client: {e}")))
+}
+
+fn parse_api_config(
+    config: Option<&str>,
+) -> Option<(String, Option<String>, Option<String>)> {
+    let cfg = config?;
+    let v: serde_json::Value = serde_json::from_str(cfg).ok()?;
+    let server_url = v.get("server_url")?.as_str()?.to_string();
+    let username = v
+        .get("username")
+        .and_then(|x| x.as_str())
+        .map(str::to_string);
+    let password = v
+        .get("password")
+        .and_then(|x| x.as_str())
+        .map(str::to_string);
+    Some((server_url, username, password))
 }

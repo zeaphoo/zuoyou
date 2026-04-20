@@ -116,6 +116,15 @@ impl ApiClient {
         Ok(resp)
     }
 
+    pub async fn me(&self) -> Result<UserInfo> {
+        let req = self.auth(self.inner.http.get(self.url("/api/auth/me")));
+        run_on_tokio(async move {
+            let res = req.send().await?.error_for_status()?;
+            Ok(res.json().await?)
+        })
+        .await
+    }
+
     pub async fn dashboard(&self) -> Result<DashboardData> {
         let req = self.auth(self.inner.http.get(self.url("/api/dashboard")));
         run_on_tokio(async move {
@@ -136,6 +145,110 @@ impl ApiClient {
 
     pub async fn trades(&self) -> Result<Vec<TradeRecord>> {
         let req = self.auth(self.inner.http.get(self.url("/api/trades")));
+        run_on_tokio(async move {
+            let res = req.send().await?.error_for_status()?;
+            Ok(res.json().await?)
+        })
+        .await
+    }
+
+    pub async fn create_agent(&self, req: CreateAgentRequest) -> Result<TradingAgent> {
+        let request = self.auth(self.inner.http.post(self.url("/api/agents")).json(&req));
+        run_on_tokio(async move {
+            let res = request.send().await?;
+            if !res.status().is_success() {
+                let status = res.status();
+                let text = res.text().await.unwrap_or_default();
+                return Err(anyhow!("create agent failed: {status} {text}"));
+            }
+            Ok(res.json().await?)
+        })
+        .await
+    }
+
+    #[allow(dead_code)]
+    pub async fn update_agent(
+        &self,
+        id: &str,
+        req: UpdateAgentRequest,
+    ) -> Result<TradingAgent> {
+        let request = self.auth(
+            self.inner
+                .http
+                .put(self.url(&format!("/api/agents/{id}")))
+                .json(&req),
+        );
+        run_on_tokio(async move {
+            let res = request.send().await?.error_for_status()?;
+            Ok(res.json().await?)
+        })
+        .await
+    }
+
+    pub async fn delete_agent(&self, id: &str) -> Result<()> {
+        let request = self.auth(
+            self.inner
+                .http
+                .delete(self.url(&format!("/api/agents/{id}"))),
+        );
+        run_on_tokio(async move {
+            let res = request.send().await?;
+            if !res.status().is_success() {
+                let status = res.status();
+                let text = res.text().await.unwrap_or_default();
+                return Err(anyhow!("delete agent failed: {status} {text}"));
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn fetch_logs(&self, id: &str, limit: i64) -> Result<serde_json::Value> {
+        let req = self.auth(
+            self.inner
+                .http
+                .get(self.url(&format!("/api/agents/{id}/logs")))
+                .query(&[("limit", limit)]),
+        );
+        run_on_tokio(async move {
+            let res = req.send().await?.error_for_status()?;
+            Ok(res.json().await?)
+        })
+        .await
+    }
+
+    pub async fn fetch_open_trades(&self, id: &str) -> Result<serde_json::Value> {
+        let req = self.auth(
+            self.inner
+                .http
+                .get(self.url(&format!("/api/agents/{id}/open_trades"))),
+        );
+        run_on_tokio(async move {
+            let res = req.send().await?.error_for_status()?;
+            Ok(res.json().await?)
+        })
+        .await
+    }
+
+    pub async fn fetch_balance(&self, id: &str) -> Result<serde_json::Value> {
+        let req = self.auth(
+            self.inner
+                .http
+                .get(self.url(&format!("/api/agents/{id}/balance"))),
+        );
+        run_on_tokio(async move {
+            let res = req.send().await?.error_for_status()?;
+            Ok(res.json().await?)
+        })
+        .await
+    }
+
+    pub async fn fetch_profit(&self, id: &str) -> Result<serde_json::Value> {
+        let req = self.auth(
+            self.inner
+                .http
+                .get(self.url(&format!("/api/agents/{id}/profit"))),
+        );
         run_on_tokio(async move {
             let res = req.send().await?.error_for_status()?;
             Ok(res.json().await?)

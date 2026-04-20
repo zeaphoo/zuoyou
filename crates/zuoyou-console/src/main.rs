@@ -1,8 +1,12 @@
 //! zuoyou-console — GPUI desktop frontend for zuoyou-mgr.
 
+mod actions;
 mod api;
 mod app;
 mod models;
+mod session;
+mod views_bot;
+mod views_main;
 
 use gpui::{
     px, size, App, AppContext, Application, Bounds, WindowBounds, WindowOptions,

@@ -87,6 +87,27 @@ pub struct LoginRequest<'a> {
     pub password: &'a str,
 }
 
+#[derive(Debug, Serialize, Default)]
+pub struct CreateAgentRequest {
+    pub name: String,
+    pub symbol: String,
+    pub directory: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub architecture: Option<String>,
+}
+
+#[derive(Debug, Serialize, Default)]
+pub struct UpdateAgentRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct FreqtradeStatus {
     #[serde(default)]

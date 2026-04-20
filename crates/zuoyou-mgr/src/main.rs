@@ -119,8 +119,13 @@ fn create_router(state: AppState) -> Router {
         .route("/api/trades", get(routes::get_trades))
         .route("/api/agents/{id}/trades", get(routes::get_agent_trades_handler))
         .route("/api/agents/{id}/performance", get(routes::get_agent_performance_handler))
+        // Freqtrade typed endpoints (used by the console's Bot Detail screen)
+        .route("/api/agents/{id}/logs", get(routes::freqtrade_logs))
+        .route("/api/agents/{id}/open_trades", get(routes::freqtrade_open_trades))
+        .route("/api/agents/{id}/balance", get(routes::freqtrade_balance))
+        .route("/api/agents/{id}/profit", get(routes::freqtrade_profit))
         // Freqtrade API Proxy (for zuoyou-ui integration)
-        .route("/api/agents/{id}/ft/*path", any(routes::proxy_freqtrade));
+        .route("/api/agents/{id}/ft/{*path}", any(routes::proxy_freqtrade));
 
     // Serve static files from web/dist
     let static_files = ServeDir::new("web/dist")
