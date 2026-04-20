@@ -1,0 +1,34 @@
+[package]
+name = "zuoyou-console"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zuoyou Console - Desktop frontend for zuoyou-mgr built with GPUI + gpui-component"
+
+[[bin]]
+name = "zuoyou-console"
+path = "src/main.rs"
+
+[dependencies]
+# GPUI framework + UI component library (crates.io pinned versions)
+gpui = "0.2.2"
+gpui-component = "0.5.1"
+gpui-component-assets = "0.5.1"
+
+# Async runtime
+tokio = { workspace = true }
+
+# HTTP client for talking to the zuoyou-mgr REST API
+reqwest = { workspace = true, features = ["json"] }
+
+# (De)serialization
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Error handling / logging
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+# Misc
+parking_lot = "0.12"
