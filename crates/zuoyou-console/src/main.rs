@@ -7,6 +7,7 @@ mod models;
 mod session;
 mod views_bot;
 mod views_main;
+mod views_subtabs;
 
 use gpui::{
     px, size, App, AppContext, Application, Bounds, WindowBounds, WindowOptions,

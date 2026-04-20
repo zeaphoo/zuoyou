@@ -337,14 +337,22 @@ impl Console {
         cx.notify();
     }
 
-    pub(crate) fn switch_sub_tab(&mut self, new_sub: SubTab, cx: &mut Context<Self>) {
+    pub(crate) fn switch_sub_tab(
+        &mut self,
+        new_sub: SubTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Screen::BotDetail { id, sub } = &mut self.screen {
             *sub = new_sub;
             let id = id.clone();
             match new_sub {
                 SubTab::Logs => self.refresh_logs(id, cx),
                 SubTab::Dashboard => self.refresh_bot_dashboard(id, cx),
-                _ => {}
+                SubTab::Trading => self.refresh_trading(id, cx),
+                SubTab::Backtest => self.refresh_backtest(id, cx),
+                SubTab::Charts => self.refresh_chart(id, cx),
+                SubTab::Settings => self.load_settings_form(id, window, cx),
             }
             cx.notify();
         }
@@ -390,6 +398,247 @@ impl Console {
     ) {
         self.log_filter = level;
         cx.notify();
+    }
+
+    // ---- Trading sub-view ----
+
+    pub(crate) fn refresh_trading(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.trading_loading {
+            return;
+        }
+        self.trading_loading = true;
+        let api = self.api.clone();
+        cx.spawn(async move |this, cx| {
+            let (open, closed, profit, balance, show) = tokio::join!(
+                api.fetch_open_trades(&id),
+                api.fetch_closed_trades(&id, 200),
+                api.fetch_profit(&id),
+                api.fetch_balance(&id),
+                api.fetch_show_config(&id),
+            );
+            let _ = this.update(cx, |this, cx| {
+                this.trading_loading = false;
+                if let Ok(v) = open {
+                    this.bot_open_trades = Some(v);
+                }
+                if let Ok(v) = closed {
+                    this.bot_closed_trades = Some(v);
+                }
+                if let Ok(v) = profit {
+                    this.bot_profit = Some(v);
+                }
+                if let Ok(v) = balance {
+                    this.bot_balance = Some(v);
+                }
+                if let Ok(v) = show {
+                    this.bot_show_config = Some(v);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn force_exit_trade(
+        &mut self,
+        id: String,
+        trade_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let api = self.api.clone();
+        cx.spawn(async move |this, cx| {
+            let r = api.force_exit(&id, &trade_id).await;
+            let _ = this.update(cx, |this, cx| {
+                match r {
+                    Ok(_) => this.status = Some(format!("force-exit sent: {trade_id}").into()),
+                    Err(e) => this.status = Some(format!("force-exit failed: {e}").into()),
+                }
+                // Re-pull open trades so UI reflects the exit.
+                this.refresh_trading(id.clone(), cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // ---- Backtest sub-view ----
+
+    pub(crate) fn refresh_backtest(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.backtest_loading {
+            return;
+        }
+        self.backtest_loading = true;
+        let api = self.api.clone();
+        cx.spawn(async move |this, cx| {
+            let (show, perf) = tokio::join!(
+                api.fetch_show_config(&id),
+                api.fetch_performance(&id),
+            );
+            let _ = this.update(cx, |this, cx| {
+                this.backtest_loading = false;
+                if let Ok(v) = show {
+                    this.bot_show_config = Some(v);
+                }
+                if let Ok(v) = perf {
+                    this.bot_performance = Some(v);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // ---- Charts sub-view ----
+
+    pub(crate) fn set_chart_timeframe(&mut self, tf: &str, cx: &mut Context<Self>) {
+        self.chart_timeframe = tf.to_string();
+        if let Screen::BotDetail { id, .. } = &self.screen {
+            let id = id.clone();
+            self.refresh_chart(id, cx);
+        }
+    }
+
+    pub(crate) fn refresh_chart(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.chart_loading {
+            return;
+        }
+        // Use the input's current value; if empty fall back to the agent's
+        // symbol (which was used as the default when creating the agent).
+        let mut pair = self.chart_pair.read(cx).value().to_string();
+        if pair.trim().is_empty() {
+            if let Some(a) = self.agents.iter().find(|a| a.id == id) {
+                pair = a.symbol.clone();
+            }
+        }
+        let timeframe = self.chart_timeframe.clone();
+
+        self.chart_loading = true;
+        let api = self.api.clone();
+        cx.spawn(async move |this, cx| {
+            let (wl, candles) = tokio::join!(
+                api.fetch_whitelist(&id),
+                async {
+                    if pair.trim().is_empty() {
+                        Ok(serde_json::json!({}))
+                    } else {
+                        api.fetch_pair_candles(&id, &pair, &timeframe, 200).await
+                    }
+                },
+            );
+            let _ = this.update(cx, |this, cx| {
+                this.chart_loading = false;
+                if let Ok(v) = wl {
+                    this.bot_whitelist = Some(v);
+                }
+                match candles {
+                    Ok(v) => this.bot_candles = Some(v),
+                    Err(e) => this.status = Some(format!("candles: {e}").into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // ---- Settings sub-view ----
+
+    /// Pre-fill the settings form inputs from the cached agent record (or
+    /// via an `agents()` refresh if we haven't got it yet). Skips work if
+    /// the form is already loaded for this agent id.
+    pub(crate) fn load_settings_form(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_loaded_for.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        let Some(a) = self.agents.iter().find(|a| a.id == id).cloned() else {
+            // Agent list not cached yet; trigger a fetch and retry once.
+            self.refresh_agents(cx);
+            return;
+        };
+
+        self.set_name
+            .update(cx, |s, cx| s.set_value(a.name.clone(), window, cx));
+        self.set_symbol
+            .update(cx, |s, cx| s.set_value(a.symbol.clone(), window, cx));
+        self.set_directory
+            .update(cx, |s, cx| s.set_value(a.directory.clone(), window, cx));
+        self.set_architecture.update(cx, |s, cx| {
+            s.set_value(a.architecture.clone(), window, cx)
+        });
+        self.set_description.update(cx, |s, cx| {
+            s.set_value(a.description.clone().unwrap_or_default(), window, cx)
+        });
+        self.set_parameters.update(cx, |s, cx| {
+            s.set_value(a.parameters.clone().unwrap_or_default(), window, cx)
+        });
+        self.set_env_vars.update(cx, |s, cx| {
+            s.set_value(a.env_vars.clone().unwrap_or_default(), window, cx)
+        });
+        self.set_config_json.update(cx, |s, cx| {
+            s.set_value(a.config.clone().unwrap_or_default(), window, cx)
+        });
+        self.settings_loaded_for = Some(id);
+    }
+
+    pub(crate) fn save_settings(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.settings_saving {
+            return;
+        }
+        let name = self.set_name.read(cx).value().to_string();
+        let description = self.set_description.read(cx).value().to_string();
+        let parameters = self.set_parameters.read(cx).value().to_string();
+        let env_vars = self.set_env_vars.read(cx).value().to_string();
+        let config_json = self.set_config_json.read(cx).value().to_string();
+        // Symbol / directory / architecture are shown read-only in the
+        // Settings form: the backend `UpdateAgentRequest` doesn't accept
+        // them, so we don't forward them. (To change those, recreate the
+        // agent.)
+
+        let req = UpdateAgentRequest {
+            name: Some(name),
+            status: None,
+            description: Some(description).filter(|s| !s.is_empty()),
+            parameters: Some(parameters).filter(|s| !s.is_empty()),
+            env_vars: Some(env_vars).filter(|s| !s.is_empty()),
+            config: Some(config_json).filter(|s| !s.is_empty()),
+            last_error: None,
+        };
+
+        self.settings_saving = true;
+        let api = self.api.clone();
+        cx.spawn(async move |this, cx| {
+            let r = api.update_agent(&id, req).await;
+            let _ = this.update(cx, |this, cx| {
+                this.settings_saving = false;
+                match r {
+                    Ok(_) => {
+                        this.status = Some(format!("settings saved: {id}").into());
+                        this.refresh_agents(cx);
+                    }
+                    Err(e) => {
+                        this.status = Some(format!("save failed: {e}").into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn reload_agent_config(&mut self, id: String, cx: &mut Context<Self>) {
+        let api = self.api.clone();
+        cx.spawn(async move |this, cx| {
+            let r = api.reload_config(&id).await;
+            let _ = this.update(cx, |this, _cx| match r {
+                Ok(_) => this.status = Some(format!("reload_config sent: {id}").into()),
+                Err(e) => this.status = Some(format!("reload_config failed: {e}").into()),
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn refresh_logs(&mut self, id: String, cx: &mut Context<Self>) {

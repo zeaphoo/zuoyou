@@ -332,6 +332,128 @@ pub async fn freqtrade_balance(
     Ok(Json(balance))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ClosedTradesQuery {
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+/// Typed endpoint: closed trades of the agent's freqtrade instance.
+/// Maps to freqtrade's `/api/v1/trades`.
+pub async fn freqtrade_closed_trades(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<ClosedTradesQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let client = ft_client_for(&state, &id).await?;
+    let trades = client
+        .trades(q.limit, q.offset, None)
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("freqtrade: {e}")))?
+        .unwrap_or(serde_json::json!({"trades": [], "total_trades": 0}));
+    Ok(Json(trades))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ForceExitBody {
+    pub trade_id: String,
+    pub ordertype: Option<String>,
+    pub amount: Option<f64>,
+}
+
+/// Typed endpoint: force-exit a trade. Maps to freqtrade's `/api/v1/forceexit`.
+pub async fn freqtrade_forceexit(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<ForceExitBody>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let client = ft_client_for(&state, &id).await?;
+    let resp = client
+        .forceexit(&body.trade_id, body.ordertype.as_deref(), body.amount)
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("freqtrade: {e}")))?
+        .unwrap_or(serde_json::json!({}));
+    Ok(Json(resp))
+}
+
+/// Typed endpoint: per-pair performance summary.
+pub async fn freqtrade_performance(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let client = ft_client_for(&state, &id).await?;
+    let perf = client
+        .performance()
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("freqtrade: {e}")))?
+        .unwrap_or(serde_json::Value::Array(vec![]));
+    Ok(Json(perf))
+}
+
+/// Typed endpoint: current whitelist.
+pub async fn freqtrade_whitelist(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let client = ft_client_for(&state, &id).await?;
+    let wl = client
+        .whitelist()
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("freqtrade: {e}")))?
+        .unwrap_or(serde_json::json!({"whitelist": [], "length": 0}));
+    Ok(Json(wl))
+}
+
+/// Typed endpoint: freqtrade's running config (strategy, stake, timeframe…).
+pub async fn freqtrade_show_config(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let client = ft_client_for(&state, &id).await?;
+    let cfg = client
+        .show_config()
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("freqtrade: {e}")))?
+        .unwrap_or(serde_json::json!({}));
+    Ok(Json(cfg))
+}
+
+/// Typed endpoint: ask the running freqtrade to reload its JSON config.
+pub async fn freqtrade_reload_config(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let client = ft_client_for(&state, &id).await?;
+    let resp = client
+        .reload_config()
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("freqtrade: {e}")))?
+        .unwrap_or(serde_json::json!({}));
+    Ok(Json(resp))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CandlesQuery {
+    pub pair: String,
+    pub timeframe: String,
+    pub limit: Option<i64>,
+}
+
+/// Typed endpoint: OHLCV candles for a pair/timeframe.
+pub async fn freqtrade_pair_candles(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<CandlesQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let client = ft_client_for(&state, &id).await?;
+    let candles = client
+        .pair_candles(&q.pair, &q.timeframe, q.limit, None)
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("freqtrade: {e}")))?
+        .unwrap_or(serde_json::json!({}));
+    Ok(Json(candles))
+}
+
 /// Typed endpoint: cumulative profit of the agent's freqtrade instance.
 pub async fn freqtrade_profit(
     State(state): State<AppState>,

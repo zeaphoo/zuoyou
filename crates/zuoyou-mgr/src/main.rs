@@ -124,6 +124,13 @@ fn create_router(state: AppState) -> Router {
         .route("/api/agents/{id}/open_trades", get(routes::freqtrade_open_trades))
         .route("/api/agents/{id}/balance", get(routes::freqtrade_balance))
         .route("/api/agents/{id}/profit", get(routes::freqtrade_profit))
+        .route("/api/agents/{id}/closed_trades", get(routes::freqtrade_closed_trades))
+        .route("/api/agents/{id}/forceexit", post(routes::freqtrade_forceexit))
+        .route("/api/agents/{id}/ft_performance", get(routes::freqtrade_performance))
+        .route("/api/agents/{id}/whitelist", get(routes::freqtrade_whitelist))
+        .route("/api/agents/{id}/show_config", get(routes::freqtrade_show_config))
+        .route("/api/agents/{id}/reload_config", post(routes::freqtrade_reload_config))
+        .route("/api/agents/{id}/pair_candles", get(routes::freqtrade_pair_candles))
         // Freqtrade API Proxy (for zuoyou-ui integration)
         .route("/api/agents/{id}/ft/{*path}", any(routes::proxy_freqtrade));
 

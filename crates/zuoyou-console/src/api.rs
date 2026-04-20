@@ -166,7 +166,6 @@ impl ApiClient {
         .await
     }
 
-    #[allow(dead_code)]
     pub async fn update_agent(
         &self,
         id: &str,
@@ -274,6 +273,120 @@ impl ApiClient {
             self.inner
                 .http
                 .post(self.url(&format!("/api/agents/{id}/freqtrade/stop"))),
+        );
+        run_on_tokio(async move {
+            let res = req.send().await?.error_for_status()?;
+            Ok(res.json().await?)
+        })
+        .await
+    }
+
+    pub async fn fetch_closed_trades(
+        &self,
+        id: &str,
+        limit: i64,
+    ) -> Result<serde_json::Value> {
+        let req = self.auth(
+            self.inner
+                .http
+                .get(self.url(&format!("/api/agents/{id}/closed_trades")))
+                .query(&[("limit", limit)]),
+        );
+        run_on_tokio(async move {
+            let res = req.send().await?.error_for_status()?;
+            Ok(res.json().await?)
+        })
+        .await
+    }
+
+    pub async fn force_exit(&self, id: &str, trade_id: &str) -> Result<serde_json::Value> {
+        let body = serde_json::json!({ "trade_id": trade_id });
+        let req = self.auth(
+            self.inner
+                .http
+                .post(self.url(&format!("/api/agents/{id}/forceexit")))
+                .json(&body),
+        );
+        run_on_tokio(async move {
+            let res = req.send().await?;
+            if !res.status().is_success() {
+                let status = res.status();
+                let text = res.text().await.unwrap_or_default();
+                return Err(anyhow!("forceexit failed: {status} {text}"));
+            }
+            Ok(res.json().await?)
+        })
+        .await
+    }
+
+    pub async fn fetch_performance(&self, id: &str) -> Result<serde_json::Value> {
+        let req = self.auth(
+            self.inner
+                .http
+                .get(self.url(&format!("/api/agents/{id}/ft_performance"))),
+        );
+        run_on_tokio(async move {
+            let res = req.send().await?.error_for_status()?;
+            Ok(res.json().await?)
+        })
+        .await
+    }
+
+    pub async fn fetch_whitelist(&self, id: &str) -> Result<serde_json::Value> {
+        let req = self.auth(
+            self.inner
+                .http
+                .get(self.url(&format!("/api/agents/{id}/whitelist"))),
+        );
+        run_on_tokio(async move {
+            let res = req.send().await?.error_for_status()?;
+            Ok(res.json().await?)
+        })
+        .await
+    }
+
+    pub async fn fetch_show_config(&self, id: &str) -> Result<serde_json::Value> {
+        let req = self.auth(
+            self.inner
+                .http
+                .get(self.url(&format!("/api/agents/{id}/show_config"))),
+        );
+        run_on_tokio(async move {
+            let res = req.send().await?.error_for_status()?;
+            Ok(res.json().await?)
+        })
+        .await
+    }
+
+    pub async fn reload_config(&self, id: &str) -> Result<serde_json::Value> {
+        let req = self.auth(
+            self.inner
+                .http
+                .post(self.url(&format!("/api/agents/{id}/reload_config"))),
+        );
+        run_on_tokio(async move {
+            let res = req.send().await?.error_for_status()?;
+            Ok(res.json().await?)
+        })
+        .await
+    }
+
+    pub async fn fetch_pair_candles(
+        &self,
+        id: &str,
+        pair: &str,
+        timeframe: &str,
+        limit: i64,
+    ) -> Result<serde_json::Value> {
+        let req = self.auth(
+            self.inner
+                .http
+                .get(self.url(&format!("/api/agents/{id}/pair_candles")))
+                .query(&[
+                    ("pair", pair.to_string()),
+                    ("timeframe", timeframe.to_string()),
+                    ("limit", limit.to_string()),
+                ]),
         );
         run_on_tokio(async move {
             let res = req.send().await?.error_for_status()?;

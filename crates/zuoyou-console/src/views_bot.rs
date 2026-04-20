@@ -32,7 +32,9 @@ impl Console {
             if current == s {
                 b = b.primary();
             }
-            b.on_click(cx.listener(move |this, _, _, cx| this.switch_sub_tab(s, cx)))
+            b.on_click(cx.listener(move |this, _, window, cx| {
+                this.switch_sub_tab(s, window, cx)
+            }))
         };
 
         TitleBar::new().child(
@@ -60,37 +62,6 @@ impl Console {
                 .child(sub_btn("Logs", SubTab::Logs, "sub-logs"))
                 .child(sub_btn("Settings", SubTab::Settings, "sub-set")),
         )
-    }
-
-    pub(crate) fn render_subtab_placeholder(
-        &self,
-        sub: SubTab,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let theme = cx.theme();
-        let name = match sub {
-            SubTab::Dashboard => "Dashboard",
-            SubTab::Trading => "Trading",
-            SubTab::Backtest => "Backtesting",
-            SubTab::Charts => "Charts",
-            SubTab::Logs => "Logs",
-            SubTab::Settings => "Settings",
-        };
-        v_flex()
-            .p_6()
-            .gap_2()
-            .size_full()
-            .child(
-                div()
-                    .text_lg()
-                    .text_color(theme.foreground)
-                    .child(SharedString::from(name.to_string())),
-            )
-            .child(
-                div()
-                    .text_color(theme.muted_foreground)
-                    .child("Coming soon."),
-            )
     }
 
     pub(crate) fn render_bot_dashboard_view(

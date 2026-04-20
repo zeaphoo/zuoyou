@@ -18,6 +18,14 @@ pub struct TradingAgent {
     pub architecture: String,
     pub directory: String,
     #[serde(default)]
+    pub parameters: Option<String>,
+    #[serde(default)]
+    pub env_vars: Option<String>,
+    #[serde(default)]
+    pub runtime: Option<String>,
+    #[serde(default)]
+    pub config: Option<String>,
+    #[serde(default)]
     pub last_error: Option<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -106,6 +114,14 @@ pub struct UpdateAgentRequest {
     pub status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parameters: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub env_vars: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

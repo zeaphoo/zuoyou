@@ -124,6 +124,36 @@ pub struct Console {
     pub bot_profit: Option<serde_json::Value>,
     pub bot_loading: bool,
 
+    // Trading sub-view
+    pub bot_closed_trades: Option<serde_json::Value>,
+    pub bot_show_config: Option<serde_json::Value>,
+    pub trading_loading: bool,
+
+    // Backtest sub-view (uses show_config + performance)
+    pub bot_performance: Option<serde_json::Value>,
+    pub backtest_loading: bool,
+
+    // Charts sub-view
+    pub bot_whitelist: Option<serde_json::Value>,
+    pub bot_candles: Option<serde_json::Value>,
+    pub chart_pair: Entity<InputState>,
+    pub chart_timeframe: String,
+    pub chart_loading: bool,
+
+    // Settings sub-view — editable agent form fields.
+    pub set_name: Entity<InputState>,
+    pub set_symbol: Entity<InputState>,
+    pub set_directory: Entity<InputState>,
+    pub set_architecture: Entity<InputState>,
+    pub set_description: Entity<InputState>,
+    pub set_parameters: Entity<InputState>,
+    pub set_env_vars: Entity<InputState>,
+    pub set_config_json: Entity<InputState>,
+    /// Which agent id the form is currently populated for, so we don't
+    /// re-load every time the view re-renders.
+    pub settings_loaded_for: Option<String>,
+    pub settings_saving: bool,
+
     pub status: Option<SharedString>,
 }
 
@@ -143,6 +173,30 @@ impl Console {
             cx.new(|cx| InputState::new(window, cx).placeholder("/path/to/agent"));
         let new_description =
             cx.new(|cx| InputState::new(window, cx).placeholder("Description (optional)"));
+
+        // Settings-form inputs (pre-filled by load_settings_form when the
+        // user opens the Settings sub-tab).
+        let set_name = cx.new(|cx| InputState::new(window, cx).placeholder("name"));
+        let set_symbol = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. BTC/USDT"));
+        let set_directory = cx.new(|cx| InputState::new(window, cx).placeholder("/path/to/agent"));
+        let set_architecture =
+            cx.new(|cx| InputState::new(window, cx).placeholder("freqtrade"));
+        let set_description =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Description (optional)"));
+        let set_parameters = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Extra CLI args (e.g. --logfile user_data/log.txt)")
+        });
+        let set_env_vars = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("KEY=VALUE, one per line")
+        });
+        let set_config_json = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(r#"{"server_url":"http://127.0.0.1:8080", ...}"#)
+        });
+
+        // Charts sub-view pair input.
+        let chart_pair =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Pair, e.g. BTC/USDT"));
 
         // If we have a saved session for THIS backend, try to reuse it.
         let mut status: Option<SharedString> = None;
@@ -200,6 +254,26 @@ impl Console {
             bot_balance: None,
             bot_profit: None,
             bot_loading: false,
+            bot_closed_trades: None,
+            bot_show_config: None,
+            trading_loading: false,
+            bot_performance: None,
+            backtest_loading: false,
+            bot_whitelist: None,
+            bot_candles: None,
+            chart_pair,
+            chart_timeframe: "5m".to_string(),
+            chart_loading: false,
+            set_name,
+            set_symbol,
+            set_directory,
+            set_architecture,
+            set_description,
+            set_parameters,
+            set_env_vars,
+            set_config_json,
+            settings_loaded_for: None,
+            settings_saving: false,
             status,
         }
     }
@@ -252,7 +326,18 @@ impl Render for Console {
                     SubTab::Dashboard => self
                         .render_bot_dashboard_view(id_owned.clone(), window, cx)
                         .into_any_element(),
-                    _ => self.render_subtab_placeholder(sub, cx).into_any_element(),
+                    SubTab::Trading => self
+                        .render_trading_view(id_owned.clone(), window, cx)
+                        .into_any_element(),
+                    SubTab::Backtest => self
+                        .render_backtest_view(id_owned.clone(), window, cx)
+                        .into_any_element(),
+                    SubTab::Charts => self
+                        .render_charts_view(id_owned.clone(), window, cx)
+                        .into_any_element(),
+                    SubTab::Settings => self
+                        .render_settings_view(id_owned.clone(), window, cx)
+                        .into_any_element(),
                 };
                 let status_bar = self.render_status_bar(window, cx).into_any_element();
                 v_flex()
