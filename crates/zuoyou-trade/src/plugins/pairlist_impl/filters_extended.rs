@@ -427,6 +427,44 @@ impl DelistFilter {
     }
 }
 
+#[async_trait::async_trait]
+impl crate::plugins::pairlist_impl::IPairList for DelistFilter {
+    fn name(&self) -> &str {
+        "DelistFilter"
+    }
+
+    fn short_desc(&self) -> String {
+        format!("Filter out {} delisted pairs", self.delisted_pairs.len())
+    }
+
+    fn is_pairlist_generator(&self) -> bool {
+        false
+    }
+
+    fn needs_tickers(&self) -> bool {
+        false
+    }
+
+    fn supports_backtesting(&self) -> crate::plugins::pairlist_impl::SupportsBacktesting {
+        crate::plugins::pairlist_impl::SupportsBacktesting::Yes
+    }
+
+    async fn gen_pairlist(&self, _tickers: &crate::plugins::pairlist_impl::Tickers) -> crate::errors::Result<Vec<String>> {
+        Err(crate::errors::ZuoyouError::Internal(
+            "DelistFilter is not a pairlist generator".to_string()
+        ))
+    }
+
+    async fn filter_pairlist(&self, pairlist: Vec<String>, _tickers: &crate::plugins::pairlist_impl::Tickers) -> crate::errors::Result<Vec<String>> {
+        let filtered: Vec<String> = pairlist.into_iter()
+            .filter(|p| !self.delisted_pairs.iter().any(|d| d == p))
+            .filter(|p| !p.contains("BULL") && !p.contains("BEAR"))
+            .collect();
+        debug!("DelistFilter: filtered {} pairs -> {} pairs", pairlist.len(), filtered.len());
+        Ok(filtered)
+    }
+}
+
 // =========================================================================
 // Full Trades Filter
 // =========================================================================
