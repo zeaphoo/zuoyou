@@ -2,6 +2,7 @@ pub mod utils;
 pub mod datetime;
 pub mod math;
 pub mod advanced_utils;
+pub mod performance;
 
 pub use utils::{
     time_utils,
@@ -43,4 +44,14 @@ pub use advanced_utils::{
     PeriodicCache,
     ThreadSafeCache,
     DateTimeUtils,
+};
+pub use performance::{
+    PerformanceMonitor,
+    PerformanceStats,
+    IterationMetrics,
+    HealthMonitor,
+    HealthStatus,
+    HealthCheck,
+    LogConfig,
+    init_logging,
 };

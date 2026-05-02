@@ -7,6 +7,8 @@ pub mod funding_rate;
 pub mod websocket;
 pub mod utils;
 pub mod features;
+pub mod enhanced;
+pub mod exchanges;
 
 pub use types::*;
 pub use interface::Exchange;
@@ -29,3 +31,11 @@ pub use utils::{
 };
 pub use features::{ExchangeFeatures, ExchangeValidator};
 pub use ccxt_adapter::RateLimiter;
+pub use enhanced::{EnhancedExchange, EnhancedExchangeFeatures};
+pub use exchanges::{
+    BinanceExchange, BybitExchange, OKXExchange,
+    ExchangeFactory, ExchangeType, ExchangeFeatureInfo,
+    BinanceRateLimits, BybitRateLimits, OKXRateLimits,
+    BybitPositionMode, BybitLeverageTier,
+    OKXInstrumentType, OKXAccountMode,
+};

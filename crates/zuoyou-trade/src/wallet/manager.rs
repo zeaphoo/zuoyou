@@ -21,6 +21,8 @@ pub struct Wallets {
     balances: RwLock<HashMap<String, WalletBalance>>,
     stake_currency: String,
     last_update: RwLock<Option<i64>>,
+    dry_run_wallet: Decimal,
+    dry_run: bool,
 }
 
 impl Wallets {
@@ -30,6 +32,25 @@ impl Wallets {
             balances: RwLock::new(HashMap::new()),
             stake_currency,
             last_update: RwLock::new(None),
+            dry_run_wallet: Decimal::ZERO,
+            dry_run: false,
+        }
+    }
+
+    /// Create wallets with dry-run support
+    pub fn new_with_dry_run(
+        exchange: Arc<dyn Exchange>,
+        stake_currency: String,
+        dry_run_wallet: Decimal,
+        dry_run: bool,
+    ) -> Self {
+        Self {
+            exchange,
+            balances: RwLock::new(HashMap::new()),
+            stake_currency,
+            last_update: RwLock::new(None),
+            dry_run_wallet,
+            dry_run,
         }
     }
     
@@ -78,8 +99,130 @@ impl Wallets {
     
     /// Get available stake amount (sync version for executor)
     pub fn get_available_stake_amount(&self) -> Decimal {
+        if self.dry_run {
+            return self.dry_run_wallet;
+        }
         // This is a simplified version - should use async in production
         Decimal::from(1000) // Default value
+    }
+
+    /// Check if exit amount is available (for partial exits)
+    /// Mirrors Freqtrade's wallets.check_exit_amount()
+    pub async fn check_exit_amount(
+        &self,
+        trade: &crate::persistence::models::Trade,
+        amount: Decimal,
+    ) -> Result<Decimal> {
+        let trade_amount = trade.amount.unwrap_or(Decimal::ZERO);
+
+        if amount > trade_amount {
+            debug!(
+                "Amount {} > trade amount {} - adjusting to trade amount",
+                amount, trade_amount
+            );
+            return Ok(trade_amount);
+        }
+
+        // In futures mode, we might have position constraints
+        // For now, just validate the amount is positive and within trade bounds
+        if amount <= Decimal::ZERO {
+            return Err(ZuoyouError::InsufficientFunds(
+                "Exit amount must be positive".to_string(),
+            ));
+        }
+
+        if amount > trade_amount {
+            return Err(ZuoyouError::InsufficientFunds(format!(
+                "Exit amount {} exceeds trade amount {}",
+                amount, trade_amount
+            )));
+        }
+
+        Ok(amount)
+    }
+
+    /// Get the trade stake amount considering available funds
+    /// Mirrors Freqtrade's wallets.get_trade_stake_amount()
+    pub async fn get_trade_stake_amount(
+        &self,
+        stake_amount: Decimal,
+        _max_open_trades: i32,
+        force_allow: bool,
+    ) -> Result<Option<Decimal>> {
+        if stake_amount <= Decimal::ZERO {
+            return Ok(None);
+        }
+
+        // In dry run mode, check against dry_run_wallet
+        if self.dry_run {
+            let available = self.dry_run_wallet;
+            if available < stake_amount && !force_allow {
+                debug!(
+                    "Stake amount {} exceeds dry_run_wallet {}",
+                    stake_amount, available
+                );
+                return Ok(None);
+            }
+            return Ok(Some(stake_amount));
+        }
+
+        // In live mode, check actual balance
+        let total_balance = self.get_estimated_stake().await?;
+
+        // Calculate total stake in open trades
+        let total_stake_open = self.get_total_stake_in_trades().await;
+
+        // Available for new trades
+        let available = total_balance - total_stake_open;
+
+        if available < stake_amount && !force_allow {
+            debug!(
+                "Stake amount {} exceeds available funds {} (total: {}, used: {})",
+                stake_amount, available, total_balance, total_stake_open
+            );
+            return Ok(None);
+        }
+
+        Ok(Some(stake_amount.min(available)))
+    }
+
+    /// Get total stake currently used in open trades
+    async fn get_total_stake_in_trades(&self) -> Decimal {
+        // This would sum up all open trade stake amounts
+        // For now, return 0 - the bot core tracks this separately
+        Decimal::ZERO
+    }
+
+    /// Update free balance after an order (dry-run only)
+    pub async fn update_free_balance(&self, currency: &str, amount: Decimal, subtract: bool) {
+        if !self.dry_run {
+            return;
+        }
+
+        let mut balances = self.balances.write().await;
+        if let Some(balance) = balances.get_mut(currency) {
+            if subtract {
+                balance.free = (balance.free - amount).max(Decimal::ZERO);
+                balance.used += amount;
+            } else {
+                balance.used = (balance.used - amount).max(Decimal::ZERO);
+                balance.free += amount;
+            }
+        } else {
+            balances.insert(
+                currency.to_string(),
+                WalletBalance {
+                    currency: currency.to_string(),
+                    free: if subtract {
+                        (self.dry_run_wallet - amount).max(Decimal::ZERO)
+                    } else {
+                        self.dry_run_wallet + amount
+                    },
+                    used: Decimal::ZERO,
+                    total: self.dry_run_wallet,
+                },
+            );
+        }
     }
     
     /// Validate stake amount
@@ -145,7 +288,7 @@ impl Wallets {
             if balance.currency == self.stake_currency {
                 total += balance.total;
             }
-            // TODO: Convert other currencies to stake currency
+            // Other currencies counted but not converted (would need price feed)
         }
         
         Ok(total)

@@ -8,18 +8,22 @@ pub struct RPCSendMsg {
     pub data: serde_json::Value,
 }
 
-/// RPC message type enum
-#[derive(Debug, Clone)]
+/// RPC message types - mirrors Freqtrade's RPC message types
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RPCMessageType {
     Status,
     Warning,
     Exception,
     Startup,
+    Entry,
     EntryFill,
+    Exit,
     ExitFill,
     ExitCancel,
     EntryCancel,
     ProtectionTrigger,
+    StoplossOnExchange,
+    NewCandle,
 }
 
 impl ToString for RPCMessageType {
@@ -29,12 +33,37 @@ impl ToString for RPCMessageType {
             Self::Warning => "warning".to_string(),
             Self::Exception => "exception".to_string(),
             Self::Startup => "startup".to_string(),
+            Self::Entry => "entry".to_string(),
             Self::EntryFill => "entry_fill".to_string(),
+            Self::Exit => "exit".to_string(),
             Self::ExitFill => "exit_fill".to_string(),
             Self::ExitCancel => "exit_cancel".to_string(),
             Self::EntryCancel => "entry_cancel".to_string(),
             Self::ProtectionTrigger => "protection_trigger".to_string(),
+            Self::StoplossOnExchange => "stoploss_on_exchange".to_string(),
+            Self::NewCandle => "new_candle".to_string(),
         }
+    }
+}
+
+/// RPC message - a complete message to send via RPC
+#[derive(Debug, Clone)]
+pub struct RPCMessage {
+    pub msg_type: RPCMessageType,
+    pub data: std::collections::HashMap<String, String>,
+}
+
+impl RPCMessage {
+    pub fn new(msg_type: RPCMessageType) -> Self {
+        Self {
+            msg_type,
+            data: std::collections::HashMap::new(),
+        }
+    }
+
+    pub fn with(mut self, key: &str, value: &str) -> Self {
+        self.data.insert(key.to_string(), value.to_string());
+        self
     }
 }
 

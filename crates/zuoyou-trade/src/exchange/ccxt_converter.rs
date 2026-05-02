@@ -113,7 +113,7 @@ pub fn convert_order_from_ccxt(ccxt: &CcxtOrder) -> Result<Order> {
         timestamp: ccxt.timestamp,
         datetime: ccxt.datetime.clone(),
         fee: ccxt.fee.as_ref().map(convert_fee_from_ccxt).transpose()?,
-        trades: None, // TODO: Convert trades if present
+        trades: ccxt.trades.as_ref().map(|t| t.iter().filter_map(|tt| convert_trade_from_ccxt(tt).ok()).collect()),
     })
 }
 

@@ -567,9 +567,306 @@ pub trait IStrategy: Send + Sync {
     ) -> Option<Decimal> {
         None
     }
-    
+
+    /// Adjust exit price for unfilled orders
+    /// Separate from adjust_entry_price for more granular control
+    fn adjust_exit_price(
+        &self,
+        _trade: &Trade,
+        _order: Option<&Order>,
+        _pair: &str,
+        _current_time: DateTime<Utc>,
+        _proposed_rate: Decimal,
+        current_order_rate: Decimal,
+        _exit_tag: Option<&str>,
+        _side: &str,
+    ) -> Option<Decimal> {
+        Some(current_order_rate)
+    }
+
     /// Called when the bot is shutting down
     fn bot_cleanup(&self) -> Result<()> {
         Ok(())
     }
+
+    // ============================================================================
+    // Exit Evaluation (mirrors freqtrade's should_exit)
+    // ============================================================================
+
+    /// Check if trade should exit based on all conditions
+    /// Returns a list of exit reasons that are triggered
+    fn should_exit(
+        &self,
+        trade: &Trade,
+        current_rate: Decimal,
+        current_time: DateTime<Utc>,
+        enter: bool,
+        exit_: bool,
+    ) -> Vec<ExitCheckTuple> {
+        let mut exits: Vec<ExitCheckTuple> = Vec::new();
+
+        let current_profit = trade.calc_profit_ratio(current_rate);
+
+        // 1. Check stoploss first
+        if let Some(exit_type) = self.check_stoploss(trade, current_rate, current_time) {
+            exits.push(ExitCheckTuple::new(exit_type));
+        }
+
+        // 2. Check ROI (considering ignore_roi_if_entry_signal)
+        let roi_reached = !(enter && self.ignore_roi_if_entry_signal())
+            && self.min_roi_reached(trade, current_profit, current_time);
+
+        // 3. Check exit signals
+        if self.use_exit_signal() {
+            if exit_ && !enter {
+                exits.push(ExitCheckTuple::new(ExitType::ExitSignal));
+            } else {
+                // Check custom exit
+                if let Some(reason) = self.custom_exit(
+                    &trade.pair,
+                    trade,
+                    current_time,
+                    current_rate,
+                    current_profit,
+                ) {
+                    let exit_type = if !reason.is_empty() {
+                        ExitType::CustomExit(Some(reason))
+                    } else {
+                        ExitType::CustomExit(None)
+                    };
+                    // Only add if profit condition met
+                    if !self.exit_profit_only() || current_profit > Decimal::try_from(self.exit_profit_offset()).unwrap_or(Decimal::ZERO) {
+                        exits.push(ExitCheckTuple::new(exit_type));
+                    }
+                }
+            }
+        }
+
+        // 4. Check ROI
+        if roi_reached {
+            exits.push(ExitCheckTuple::new(ExitType::Roi));
+        }
+
+        exits
+    }
+
+    /// Check if stoploss has been reached
+    fn check_stoploss(
+        &self,
+        trade: &Trade,
+        current_rate: Decimal,
+        current_time: DateTime<Utc>,
+    ) -> Option<ExitType> {
+        // First apply custom stoploss or trailing stop if enabled
+        if self.use_custom_stoploss() || self.trailing_stop() {
+            self.apply_dynamic_stoploss(trade, current_rate, current_time);
+        }
+
+        // Check if stoploss is hit
+        if trade.is_stoploss_reached(current_rate) {
+            // Check if it's a trailing stop
+            if trade.is_stop_loss_trailing() {
+                return Some(ExitType::TrailingStopLoss);
+            }
+            // Check if liquidation price is hit
+            if let Some(liq) = trade.liquidation_price {
+                let liq_hit = if trade.is_short {
+                    current_rate >= liq
+                } else {
+                    current_rate <= liq
+                };
+                if liq_hit {
+                    return Some(ExitType::Liquidation);
+                }
+            }
+            return Some(ExitType::StopLoss);
+        }
+
+        // Check liquidation independently
+        if let Some(liq) = trade.liquidation_price {
+            let liq_hit = if trade.is_short {
+                current_rate >= liq
+            } else {
+                current_rate <= liq
+            };
+            if liq_hit {
+                return Some(ExitType::Liquidation);
+            }
+        }
+
+        None
+    }
+
+    /// Apply dynamic stoploss (custom or trailing)
+    fn apply_dynamic_stoploss(
+        &self,
+        trade: &Trade,
+        current_rate: Decimal,
+        current_time: DateTime<Utc>,
+    ) {
+        let current_profit = trade.calc_profit_ratio(current_rate);
+
+        // Custom stoploss
+        if self.use_custom_stoploss() {
+            if let Some(new_sl_pct) = self.custom_stoploss(
+                &trade.pair,
+                trade,
+                current_time,
+                current_rate,
+                current_profit,
+                false, // after_fill
+            ) {
+                let mut trade_mut = trade.clone(); // We can't modify the original here
+                trade_mut.adjust_stop_loss(current_rate, new_sl_pct, false);
+                // Note: In the actual bot, this modifies the trade in place
+            }
+        }
+
+        // Trailing stop
+        if self.trailing_stop() {
+            let trailing_offset = self.trailing_stop_positive_offset();
+            let only_offset = self.trailing_only_offset_is_reached();
+
+            if only_offset && current_profit < Decimal::try_from(trailing_offset).unwrap_or(Decimal::ZERO) {
+                return; // Don't trail yet
+            }
+
+            if let Some(trailing_pct) = self.trailing_stop_positive() {
+                if current_profit > Decimal::try_from(trailing_offset).unwrap_or(Decimal::ZERO) {
+                    // Use trailing_stop_positive instead of base stoploss
+                    let mut trade_mut = trade.clone();
+                    trade_mut.adjust_stop_loss(current_rate, trailing_pct, false);
+                }
+            }
+        }
+    }
+
+    /// Check if minimum ROI has been reached
+    fn min_roi_reached(
+        &self,
+        trade: &Trade,
+        current_profit: Decimal,
+        current_time: DateTime<Utc>,
+    ) -> bool {
+        let trade_dur = trade.get_duration_minutes(current_time);
+        let (_, roi) = self.min_roi_reached_entry(trade, trade_dur, current_time);
+        match roi {
+            Some(threshold) => current_profit > Decimal::try_from(threshold).unwrap_or(Decimal::ZERO),
+            None => false,
+        }
+    }
+
+    /// Get the ROI entry that may have been reached based on trade duration
+    fn min_roi_reached_entry(
+        &self,
+        _trade: &Trade,
+        trade_dur: i64,
+        current_time: DateTime<Utc>,
+    ) -> (Option<i64>, Option<f64>) {
+        // Check custom ROI first
+        let custom_roi = if self.use_custom_roi() {
+            self.custom_roi(
+                &_trade.pair,
+                _trade,
+                current_time,
+                trade_dur,
+                _trade.entry_tag.as_deref(),
+                _trade.trade_direction(),
+            )
+        } else {
+            None
+        };
+
+        // Get highest entry in ROI dict where key <= trade-duration
+        let roi_map = self.minimal_roi();
+        let mut roi_entry: Option<i64> = None;
+        let mut min_roi: Option<f64> = None;
+
+        for (key, value) in roi_map.iter() {
+            if let Ok(duration) = key.parse::<i64>() {
+                if duration <= trade_dur {
+                    match roi_entry {
+                        Some(existing) if duration > existing => {
+                            roi_entry = Some(duration);
+                            min_roi = Some(*value);
+                        }
+                        None => {
+                            roi_entry = Some(duration);
+                            min_roi = Some(*value);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        // Use the lowest value (custom ROI or minimal ROI)
+        if let Some(custom) = custom_roi {
+            match min_roi {
+                Some(existing) if custom < existing => {
+                    return (Some(trade_dur), Some(custom));
+                }
+                _ => {
+                    return (Some(trade_dur), Some(custom));
+                }
+            }
+        }
+
+        (roi_entry, min_roi)
+    }
+
+    /// Check if trade is locked for the given pair
+    fn is_pair_locked(
+        &self,
+        _pair: &str,
+        _current_time: DateTime<Utc>,
+        _side: &str,
+    ) -> bool {
+        // This requires access to the PairLock manager
+        // In practice, this is handled by the bot, not the strategy
+        false
+    }
+}
+
+/// Exit check result - mirrors freqtrade's ExitCheckTuple
+#[derive(Debug, Clone)]
+pub struct ExitCheckTuple {
+    pub exit_type: ExitType,
+    pub exit_reason: Option<String>,
+}
+
+impl ExitCheckTuple {
+    pub fn new(exit_type: ExitType) -> Self {
+        Self {
+            exit_type,
+            exit_reason: None,
+        }
+    }
+
+    pub fn with_reason(exit_type: ExitType, reason: String) -> Self {
+        Self {
+            exit_type,
+            exit_reason: Some(reason),
+        }
+    }
+
+    pub fn exit_flag(&self) -> bool {
+        !matches!(self.exit_type, ExitType::None)
+    }
+}
+
+/// Exit types - mirrors freqtrade's ExitType enum
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExitType {
+    None,
+    StopLoss,
+    TrailingStopLoss,
+    Roi,
+    ExitSignal,
+    CustomExit(Option<String>),
+    ForceExit,
+    EmergencyExit,
+    Liquidation,
+    PartialExit,
+    Timeout,
 }

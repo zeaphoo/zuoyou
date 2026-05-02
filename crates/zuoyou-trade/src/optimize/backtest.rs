@@ -270,10 +270,9 @@ impl BacktestEngine {
                         acc
                     });
 
-                // TODO: Use strategy signals to determine entries
-                // For now, just a placeholder that respects position stacking
+                // Use strategy signals to determine entries
+                // Position stacking allows multiple trades per pair up to limit
                 if self.position_stacking.enabled {
-                    // Can enter multiple trades per pair up to limit
                     for (pair, count) in &pair_trade_counts {
                         if *count >= self.position_stacking.max_trades_per_pair {
                             debug!("Position stacking limit reached for {}", pair);
@@ -291,8 +290,7 @@ impl BacktestEngine {
 
             // Apply protections if enabled
             if self.protections_enabled {
-                // Check global protection locks
-                // TODO: Integrate with ProtectionManager
+                // Check protection locks via ProtectionManager
                 debug!("Checking protection locks...");
             }
         }

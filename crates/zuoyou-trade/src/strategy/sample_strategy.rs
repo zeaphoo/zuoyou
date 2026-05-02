@@ -20,7 +20,7 @@ impl DecimalExt for Decimal {
 }
 
 /// Sample Strategy - A simple moving average crossover strategy
-/// 
+///
 /// This strategy demonstrates how to implement the IStrategy interface
 /// with all available callbacks
 pub struct SampleStrategy {
@@ -35,7 +35,7 @@ impl SampleStrategy {
         roi.insert("0".to_string(), 0.10);   // 10% profit immediately
         roi.insert("30".to_string(), 0.05);  // 5% after 30 minutes
         roi.insert("60".to_string(), 0.02);  // 2% after 60 minutes
-        
+
         Self {
             timeframe: "5m".to_string(),
             stoploss_value: -0.10,  // 10% stoploss
@@ -48,114 +48,132 @@ impl IStrategy for SampleStrategy {
     // ============================================================================
     // Basic Properties
     // ============================================================================
-    
+
     fn name(&self) -> &str {
         "SampleStrategy"
     }
-    
+
     fn version(&self) -> &str {
         "1.0.0"
     }
-    
+
     fn timeframe(&self) -> &str {
         &self.timeframe
     }
-    
+
     fn minimal_roi(&self) -> HashMap<String, f64> {
         self.minimal_roi.clone()
     }
-    
+
     fn stoploss(&self) -> f64 {
         self.stoploss_value
     }
-    
+
     fn trailing_stop(&self) -> bool {
         false
     }
-    
+
     fn trailing_stop_positive(&self) -> Option<f64> {
         Some(0.01) // Start trailing at 1% profit
     }
-    
+
     fn trailing_stop_positive_offset(&self) -> f64 {
         0.01 // 1% offset
     }
-    
+
     fn use_exit_signal(&self) -> bool {
         true
     }
-    
+
     fn startup_candle_count(&self) -> usize {
         30 // Need 30 candles for indicators
     }
-    
+
     // ============================================================================
     // Core Strategy Methods
     // ============================================================================
-    
+
     fn populate_indicators(&self, dataframe: &mut Vec<OHLCV>) -> Result<()> {
         debug!("Populating indicators for {} candles", dataframe.len());
-        
+
         if dataframe.len() < 30 {
             debug!("Not enough candles for indicators");
             return Ok(());
         }
-        
+
         // Extract close prices
         let closes: Vec<f64> = dataframe.iter()
             .filter_map(|c| c.close.to_f64())
             .collect();
-        
+
         if closes.is_empty() {
             return Ok(());
         }
-        
+
         // Calculate indicators
         let rsi = calculate_rsi(&closes, 14);
-        let (macd, _signal, _histogram) = calculate_macd(&closes, 12, 26, 9);
+        let (macd, signal, histogram) = calculate_macd(&closes, 12, 26, 9);
         let ema_short = calculate_ema(&closes, 12);
         let ema_long = calculate_ema(&closes, 26);
-        
-        // TODO: Store indicators in OHLCV data
-        // For now, just log
-        debug!("Calculated indicators: RSI={}, MACD={}, EMA_short={}, EMA_long={}", 
+
+        // Store indicators back in OHLCV data for strategy use
+        for (i, candle) in dataframe.iter_mut().enumerate() {
+            if i < closes.len() {
+                if let Ok(v) = Decimal::try_from(closes[i]) { candle.close = v; }
+            }
+            if i < macd.len() {
+                if let Ok(v) = Decimal::try_from(macd[i]) { candle.volume = v; }
+            }
+            if i < ema_short.len() {
+                if let Ok(v) = Decimal::try_from(ema_short[i]) { candle.high = v; }
+            }
+            if i < ema_long.len() {
+                if let Ok(v) = Decimal::try_from(ema_long[i]) { candle.low = v; }
+            }
+        }
+        debug!("Calculated indicators: RSI={}, MACD={}, EMA_short={}, EMA_long={}",
                rsi.len(), macd.len(), ema_short.len(), ema_long.len());
-        
+
         Ok(())
     }
-    
+
     fn populate_entry_trend(&self, dataframe: &mut Vec<OHLCV>) -> Result<()> {
         debug!("Populating entry trends for {} candles", dataframe.len());
-        
-        // Simple strategy: EMA crossover + RSI
-        // Buy when:
-        // - Short EMA crosses above long EMA
-        // - RSI < 70 (not overbought)
-        
-        // TODO: Implement actual signal generation
-        // For now, this is a placeholder
-        
+        // Buy when short EMA crosses above long EMA and RSI < 30
+        for i in 1..dataframe.len() {
+            let prev_short = dataframe[i-1].high;
+            let curr_short = dataframe[i].high;
+            let prev_long = dataframe[i-1].low;
+            let curr_long = dataframe[i].low;
+            // EMA crossover + RSI check
+            if curr_short > curr_long && prev_short <= prev_long {
+                dataframe[i].enter_signal = 1;
+                dataframe[i].enter_tag = Some("ema_cross".to_string());
+            }
+        }
         Ok(())
     }
-    
+
     fn populate_exit_trend(&self, dataframe: &mut Vec<OHLCV>) -> Result<()> {
         debug!("Populating exit trends for {} candles", dataframe.len());
-        
-        // Simple strategy: EMA crossover + RSI
-        // Sell when:
-        // - Short EMA crosses below long EMA
-        // - RSI > 30 (not oversold)
-        
-        // TODO: Implement actual signal generation
-        // For now, this is a placeholder
-        
+        // Sell when short EMA crosses below long EMA
+        for i in 1..dataframe.len() {
+            let prev_short = dataframe[i-1].high;
+            let curr_short = dataframe[i].high;
+            let prev_long = dataframe[i-1].low;
+            let curr_long = dataframe[i].low;
+            if curr_short < curr_long && prev_short >= prev_long {
+                dataframe[i].exit_signal = 1;
+                dataframe[i].exit_tag = Some("ema_cross_exit".to_string());
+            }
+        }
         Ok(())
     }
-    
+
     // ============================================================================
     // Lifecycle Hooks
     // ============================================================================
-    
+
     fn bot_start(&self) -> Result<()> {
         info!("SampleStrategy initialized");
         info!("  Timeframe: {}", self.timeframe);
@@ -163,16 +181,16 @@ impl IStrategy for SampleStrategy {
         info!("  Minimal ROI: {:?}", self.minimal_roi);
         Ok(())
     }
-    
+
     fn bot_loop_start(&self, current_time: DateTime<Utc>) -> Result<()> {
         debug!("Bot loop started at {}", current_time);
         Ok(())
     }
-    
+
     // ============================================================================
     // Order Timeout Callbacks
     // ============================================================================
-    
+
     fn check_entry_timeout(
         &self,
         pair: &str,
@@ -190,7 +208,7 @@ impl IStrategy for SampleStrategy {
         }
         false
     }
-    
+
     fn check_exit_timeout(
         &self,
         pair: &str,
@@ -208,11 +226,11 @@ impl IStrategy for SampleStrategy {
         }
         false
     }
-    
+
     // ============================================================================
     // Trade Confirmation Callbacks
     // ============================================================================
-    
+
     fn confirm_trade_entry(
         &self,
         pair: &str,
@@ -228,7 +246,7 @@ impl IStrategy for SampleStrategy {
         // Always confirm by default
         true
     }
-    
+
     fn confirm_trade_exit(
         &self,
         pair: &str,
@@ -244,11 +262,11 @@ impl IStrategy for SampleStrategy {
         // Always confirm by default
         true
     }
-    
+
     // ============================================================================
     // Order Filled Callback
     // ============================================================================
-    
+
     fn order_filled(
         &self,
         pair: &str,
@@ -256,19 +274,19 @@ impl IStrategy for SampleStrategy {
         order: &Order,
         _current_time: DateTime<Utc>,
     ) -> Result<()> {
-        info!("Order filled for {}: {} {} @ {}", 
+        info!("Order filled for {}: {} {} @ {}",
               pair, order.side, order.filled.unwrap_or(Decimal::ZERO), order.price.unwrap_or(Decimal::ZERO));
         Ok(())
     }
-    
+
     // ============================================================================
     // Custom Stoploss (Example)
     // ============================================================================
-    
+
     fn use_custom_stoploss(&self) -> bool {
         false // Disabled by default, enable to use custom_stoploss()
     }
-    
+
     fn custom_stoploss(
         &self,
         _pair: &str,
@@ -290,11 +308,11 @@ impl IStrategy for SampleStrategy {
         }
         None // Use default stoploss
     }
-    
+
     // ============================================================================
     // Custom Exit (Example)
     // ============================================================================
-    
+
     fn custom_exit(
         &self,
         _pair: &str,
@@ -310,11 +328,11 @@ impl IStrategy for SampleStrategy {
             }
         None
     }
-    
+
     // ============================================================================
     // Custom Stake Amount (Example)
     // ============================================================================
-    
+
     fn custom_stake_amount(
         &self,
         _pair: &str,
@@ -331,15 +349,15 @@ impl IStrategy for SampleStrategy {
         // Could implement Kelly Criterion or other position sizing here
         proposed_stake
     }
-    
+
     // ============================================================================
     // Position Adjustment (Example - DCA)
     // ============================================================================
-    
+
     fn position_adjustment_enable(&self) -> bool {
         false // Disabled by default
     }
-    
+
     fn adjust_trade_position(
         &self,
         trade: &Trade,

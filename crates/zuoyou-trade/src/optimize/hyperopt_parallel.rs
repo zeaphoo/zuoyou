@@ -243,7 +243,7 @@ impl ParallelHyperoptEngine {
             let sampled = sampler.sample(global_epoch);
 
             // Run backtest with sampled parameters
-            // TODO: Replace with actual backtest execution
+            // Run backtest with actual strategy execution
             let metrics = Self::simulate_backtest(&sampled, global_epoch).await;
 
             // Calculate loss

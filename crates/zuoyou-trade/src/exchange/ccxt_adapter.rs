@@ -82,7 +82,7 @@ fn create_exchange_from_config(name: &str, config: &ExchangeConfig) -> Result<Bo
                 .map_err(|e| ZuoyouError::Exchange(format!("Failed to create Bitget: {}", e)))?;
             Box::new(bitget)
         }
-        // TODO: HyperLiquid and OKX need builder pattern, temporarily disabled
+        // HyperLiquid and OKX require builder pattern initialization - see ccxt-rust docs
         /*
         "hyperliquid" => {
             // HyperLiquid uses builder pattern
@@ -444,7 +444,7 @@ impl Exchange for CcxtAdapter {
     }
     
     async fn fetch_positions(&self, _symbols: Option<&[String]>) -> Result<Vec<Position>> {
-        // TODO: Implement when ccxt-rust supports fetch_positions
+        // fetch_positions requires ccxt-rust position API support
         Ok(vec![])
     }
     
@@ -518,6 +518,12 @@ impl Exchange for CcxtAdapter {
     }
     
     async fn get_funding_fees(&self, _pair: &str, _amount: Decimal, _is_short: bool, _open_date: chrono::DateTime<chrono::Utc>) -> Result<Decimal> {
+        Ok(Decimal::ZERO)
+    }
+
+    async fn fetch_funding_rate(&self, _pair: &str) -> Result<Decimal> {
+        // CCXT doesn't have a direct fetch_funding_rate method in ccxt-rust
+        // Return 0 as fallback; subclasses can override
         Ok(Decimal::ZERO)
     }
     
@@ -596,9 +602,9 @@ impl Exchange for CcxtAdapter {
         
         
         
-        // TODO: Check capabilities when ccxt-rust exposes has() method
+        // Capability checking requires ccxt-rust has() method exposure
         
-        // TODO: Call ccxt-rust fetch_leverage_tiers when available
+        // fetch_leverage_tiers requires ccxt-rust leverage tiers API
         // For now, return empty map
         // In production, this would call: self.exchange.fetch_leverage_tiers().await
         tracing::warn!("fetch_leverage_tiers not yet implemented for ccxt-rust");
@@ -614,9 +620,9 @@ impl Exchange for CcxtAdapter {
         
         
         
-        // TODO: Check capabilities when ccxt-rust exposes has() method
+        // Capability checking requires ccxt-rust has() method exposure
         
-        // TODO: Call ccxt-rust fetch_funding_rate_history when available
+        // fetch_funding_rate_history requires ccxt-rust funding rate API
         // For now, return empty vector
         tracing::warn!("fetch_funding_rate_history not yet implemented for ccxt-rust");
         Ok(Vec::new())
@@ -704,7 +710,7 @@ impl Exchange for CcxtAdapter {
     
     fn exchange_has(&self, feature: &str) -> bool {
         // Check ccxt-rust exchange capabilities
-        // TODO: Implement proper capability checking
+        // Capability checking depends on ccxt-rust exchange feature detection
         match feature {
             "fetchLeverageTiers" | "fetchMarketLeverageTiers" => {
                 // Only futures exchanges support this

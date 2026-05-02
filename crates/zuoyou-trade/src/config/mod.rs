@@ -5,6 +5,7 @@ pub mod env;
 pub mod schema;
 pub mod timerange;
 pub mod advanced_config;
+pub mod types_extended;
 
 pub use types::{
     Config, ExchangeConfig, ApiServerConfig, InternalsConfig, PairListConfig,
@@ -25,4 +26,15 @@ pub use advanced_config::{
     ConfigDiffResult,
     ConfigChange,
     AdvancedExchangeConfig,
+};
+pub use types_extended::{
+    validate_config_consistency as validate_config_consistency_extended,
+    apply_config_defaults,
+    is_dry_run,
+    get_effective_stake,
+    get_entry_order_type,
+    get_exit_order_type,
+    get_emergency_exit_order_type,
+    get_entry_time_in_force,
+    get_exit_time_in_force,
 };

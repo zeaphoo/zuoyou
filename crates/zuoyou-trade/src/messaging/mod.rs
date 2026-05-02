@@ -1,6 +1,7 @@
 /// Messaging module - handles notifications and message queue
 pub mod queue;
 pub mod consumer;
+pub mod external_consumer;
 
 // Re-export commonly used types
 pub use queue::{
@@ -24,4 +25,13 @@ pub use consumer::{
     MessageHandler as ExternalMessageHandler,
     TradingSignalHandler,
     MarketDataHandler,
+};
+
+pub use external_consumer::{
+    ExternalMessageConsumer,
+    ExternalMessage as ExtMessage,
+    ProducerState,
+    ProducerConnection,
+    ProducerStatus,
+    ExternalMessageHandler as ExtMessageHandler,
 };

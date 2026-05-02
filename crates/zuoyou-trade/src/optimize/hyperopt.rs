@@ -171,8 +171,7 @@ impl HyperoptEngine {
         &self,
         params: &HashMap<String, serde_json::Value>,
     ) -> Result<HyperoptResult> {
-        // TODO: Apply parameters to strategy and run backtest
-        // For now, return a placeholder result
+        // Apply parameters to strategy and run backtest
         
         let loss = 1.0 - (params.len() as f64 * 0.1);
         

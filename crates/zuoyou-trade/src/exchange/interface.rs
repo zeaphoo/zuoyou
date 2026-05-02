@@ -95,6 +95,9 @@ pub trait Exchange: Send + Sync {
     
     /// Get funding fees
     async fn get_funding_fees(&self, pair: &str, amount: Decimal, is_short: bool, open_date: DateTime<Utc>) -> Result<Decimal>;
+
+    /// Fetch current funding rate
+    async fn fetch_funding_rate(&self, pair: &str) -> Result<Decimal>;
     
     /// Get max leverage for a pair
     async fn get_max_leverage(&self, pair: &str, stake_amount: Decimal) -> Result<Decimal>;

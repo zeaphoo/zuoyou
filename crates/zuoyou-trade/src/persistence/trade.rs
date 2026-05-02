@@ -50,19 +50,20 @@ impl TradeRepository {
                 close_rate_requested, stake_amount, amount, open_timestamp,
                 close_timestamp, open_fee, close_fee, close_profit, close_profit_abs,
                 profit_ratio, stop_loss, stop_loss_pct, initial_stop_loss,
-                initial_stop_loss_pct, trailing_stop, trailing_stop_positive,
+                initial_stop_loss_pct, stop_loss_last_update, trailing_stop, trailing_stop_positive,
                 trailing_stop_positive_offset, min_rate, max_rate, exit_reason,
                 entry_tag, strategy, timeframe, exchange, interest_rate, liquidity,
                 funding_fees, open_order_id, closing_order_id, fee_open, fee_close,
                 fee_open_cost, fee_close_cost, fee_open_currency, fee_close_currency,
-                nr_of_successful_entries, nr_of_successful_exits, is_short,
-                trading_mode, liquidation_price, funding_fee, leverage,
+                nr_of_successful_entries, nr_of_successful_exits, canceled_exit_order_count,
+                is_short, trading_mode, margin_mode, liquidation_price, funding_fee, leverage,
                 stoploss_on_exchange, stoploss_on_exchange_price, stoploss_on_exchange_id,
+                realized_profit, realized_stake,
                 orders, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 
-                      ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, 
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                      ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28,
                       ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41,
-                      ?42, ?43, ?44, ?45, ?46, ?47, ?48, ?49, ?50, ?51, ?52, ?53)
+                      ?42, ?43, ?44, ?45, ?46, ?47, ?48, ?49, ?50, ?51, ?52, ?53, ?54, ?55)
             "#
         )
         .bind(&trade.pair)
@@ -84,6 +85,7 @@ impl TradeRepository {
         .bind(opt_decimal_to_string(trade.stop_loss_pct))
         .bind(opt_decimal_to_string(trade.initial_stop_loss))
         .bind(opt_decimal_to_string(trade.initial_stop_loss_pct))
+        .bind(opt_datetime_to_string(trade.stop_loss_last_update))
         .bind(trade.trailing_stop)
         .bind(opt_decimal_to_string(trade.trailing_stop_positive))
         .bind(opt_decimal_to_string(trade.trailing_stop_positive_offset))
@@ -107,14 +109,18 @@ impl TradeRepository {
         .bind(&trade.fee_close_currency)
         .bind(trade.nr_of_successful_entries)
         .bind(trade.nr_of_successful_exits)
+        .bind(trade.canceled_exit_order_count)
         .bind(trade.is_short)
         .bind(&trade.trading_mode)
+        .bind(&trade.margin_mode)
         .bind(opt_decimal_to_string(trade.liquidation_price))
-        .bind(trade.funding_fee)
+        .bind(opt_datetime_to_string(trade.funding_fee))
         .bind(decimal_to_string(trade.leverage))
         .bind(trade.stoploss_on_exchange)
         .bind(opt_decimal_to_string(trade.stoploss_on_exchange_price))
         .bind(&trade.stoploss_on_exchange_id)
+        .bind(opt_decimal_to_string(trade.realized_profit))
+        .bind(opt_decimal_to_string(trade.realized_stake))
         .bind(&trade.orders)
         .bind(trade.created_at)
         .bind(trade.updated_at)
@@ -138,18 +144,21 @@ impl TradeRepository {
                 amount = ?8, open_timestamp = ?9, close_timestamp = ?10, open_fee = ?11,
                 close_fee = ?12, close_profit = ?13, close_profit_abs = ?14, profit_ratio = ?15,
                 stop_loss = ?16, stop_loss_pct = ?17, initial_stop_loss = ?18,
-                initial_stop_loss_pct = ?19, trailing_stop = ?20, trailing_stop_positive = ?21,
-                trailing_stop_positive_offset = ?22, min_rate = ?23, max_rate = ?24,
-                exit_reason = ?25, entry_tag = ?26, strategy = ?27, timeframe = ?28,
-                exchange = ?29, interest_rate = ?30, liquidity = ?31, funding_fees = ?32,
-                open_order_id = ?33, closing_order_id = ?34, fee_open = ?35, fee_close = ?36,
-                fee_open_cost = ?37, fee_close_cost = ?38, fee_open_currency = ?39,
-                fee_close_currency = ?40, nr_of_successful_entries = ?41,
-                nr_of_successful_exits = ?42, is_short = ?43, trading_mode = ?44,
-                liquidation_price = ?45, funding_fee = ?46, leverage = ?47,
-                stoploss_on_exchange = ?48, stoploss_on_exchange_price = ?49,
-                stoploss_on_exchange_id = ?50, orders = ?51, updated_at = ?52
-            WHERE id = ?53
+                initial_stop_loss_pct = ?19, stop_loss_last_update = ?20,
+                trailing_stop = ?21, trailing_stop_positive = ?22,
+                trailing_stop_positive_offset = ?23, min_rate = ?24, max_rate = ?25,
+                exit_reason = ?26, entry_tag = ?27, strategy = ?28, timeframe = ?29,
+                exchange = ?30, interest_rate = ?31, liquidity = ?32, funding_fees = ?33,
+                open_order_id = ?34, closing_order_id = ?35, fee_open = ?36, fee_close = ?37,
+                fee_open_cost = ?38, fee_close_cost = ?39, fee_open_currency = ?40,
+                fee_close_currency = ?41, nr_of_successful_entries = ?42,
+                nr_of_successful_exits = ?43, canceled_exit_order_count = ?44,
+                is_short = ?45, trading_mode = ?46, margin_mode = ?47,
+                liquidation_price = ?48, funding_fee = ?49, leverage = ?50,
+                stoploss_on_exchange = ?51, stoploss_on_exchange_price = ?52,
+                stoploss_on_exchange_id = ?53, realized_profit = ?54, realized_stake = ?55,
+                orders = ?56, updated_at = ?57
+            WHERE id = ?58
             "#
         )
         .bind(&trade.pair)
@@ -171,6 +180,7 @@ impl TradeRepository {
         .bind(opt_decimal_to_string(trade.stop_loss_pct))
         .bind(opt_decimal_to_string(trade.initial_stop_loss))
         .bind(opt_decimal_to_string(trade.initial_stop_loss_pct))
+        .bind(opt_datetime_to_string(trade.stop_loss_last_update))
         .bind(trade.trailing_stop)
         .bind(opt_decimal_to_string(trade.trailing_stop_positive))
         .bind(opt_decimal_to_string(trade.trailing_stop_positive_offset))
@@ -194,14 +204,18 @@ impl TradeRepository {
         .bind(&trade.fee_close_currency)
         .bind(trade.nr_of_successful_entries)
         .bind(trade.nr_of_successful_exits)
+        .bind(trade.canceled_exit_order_count)
         .bind(trade.is_short)
         .bind(&trade.trading_mode)
+        .bind(&trade.margin_mode)
         .bind(opt_decimal_to_string(trade.liquidation_price))
-        .bind(trade.funding_fee)
+        .bind(opt_datetime_to_string(trade.funding_fee))
         .bind(decimal_to_string(trade.leverage))
         .bind(trade.stoploss_on_exchange)
         .bind(opt_decimal_to_string(trade.stoploss_on_exchange_price))
         .bind(&trade.stoploss_on_exchange_id)
+        .bind(opt_decimal_to_string(trade.realized_profit))
+        .bind(opt_decimal_to_string(trade.realized_stake))
         .bind(&trade.orders)
         .bind(trade.updated_at)
         .bind(trade.id)
@@ -293,6 +307,7 @@ impl TradeRepository {
             stop_loss_pct: parse_opt_decimal(row.try_get::<String, _>("stop_loss_pct").ok()),
             initial_stop_loss: parse_opt_decimal(row.try_get::<String, _>("initial_stop_loss").ok()),
             initial_stop_loss_pct: parse_opt_decimal(row.try_get::<String, _>("initial_stop_loss_pct").ok()),
+            stop_loss_last_update: parse_opt_datetime(row.try_get::<String, _>("stop_loss_last_update").ok()),
             trailing_stop: row.try_get("trailing_stop").unwrap_or(false),
             trailing_stop_positive: parse_opt_decimal(row.try_get::<String, _>("trailing_stop_positive").ok()),
             trailing_stop_positive_offset: parse_opt_decimal(row.try_get::<String, _>("trailing_stop_positive_offset").ok()),
@@ -316,14 +331,18 @@ impl TradeRepository {
             fee_close_currency: row.try_get("fee_close_currency").ok(),
             nr_of_successful_entries: row.try_get("nr_of_successful_entries").unwrap_or(0),
             nr_of_successful_exits: row.try_get("nr_of_successful_exits").unwrap_or(0),
+            canceled_exit_order_count: row.try_get("canceled_exit_order_count").unwrap_or(0),
             is_short: row.try_get("is_short").unwrap_or(false),
             trading_mode: row.try_get("trading_mode").ok(),
+            margin_mode: row.try_get("margin_mode").ok(),
             liquidation_price: parse_opt_decimal(row.try_get::<String, _>("liquidation_price").ok()),
-            funding_fee: row.try_get("funding_fee").ok(),
+            funding_fee: parse_opt_datetime(row.try_get::<String, _>("funding_fee").ok()),
             leverage: parse_decimal(row.try_get::<String, _>("leverage").ok()),
             stoploss_on_exchange: row.try_get("stoploss_on_exchange").unwrap_or(false),
             stoploss_on_exchange_price: parse_opt_decimal(row.try_get::<String, _>("stoploss_on_exchange_price").ok()),
             stoploss_on_exchange_id: row.try_get("stoploss_on_exchange_id").ok(),
+            realized_profit: parse_opt_decimal(row.try_get::<String, _>("realized_profit").ok()),
+            realized_stake: parse_opt_decimal(row.try_get::<String, _>("realized_stake").ok()),
             orders: row.try_get("orders").ok(),
             created_at: row.try_get("created_at").unwrap_or(chrono::Utc::now()),
             updated_at: row.try_get("updated_at").unwrap_or(chrono::Utc::now()),
@@ -351,6 +370,19 @@ fn parse_decimal(s: Option<String>) -> Decimal {
 fn parse_opt_decimal(s: Option<String>) -> Option<Decimal> {
     match s {
         Some(s) => s.parse().ok(),
+        None => None,
+    }
+}
+
+// Helper functions for DateTime conversion
+
+fn opt_datetime_to_string(d: Option<chrono::DateTime<chrono::Utc>>) -> Option<String> {
+    d.map(|v| v.to_rfc3339())
+}
+
+fn parse_opt_datetime(s: Option<String>) -> Option<chrono::DateTime<chrono::Utc>> {
+    match s {
+        Some(s) => chrono::DateTime::parse_from_rfc3339(&s).ok().map(|dt| dt.with_timezone(&chrono::Utc)),
         None => None,
     }
 }

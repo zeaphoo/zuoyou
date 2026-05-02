@@ -1,4 +1,3 @@
-pub mod provider;
 pub mod history;
 pub mod converter;
 pub mod downloader;
@@ -9,6 +8,7 @@ pub mod validation;
 pub mod dataprovider;
 pub mod lister;
 pub mod data_management;
+pub mod dataprovider_enhanced;
 
 pub use downloader::DataDownloader;
 pub use loader::DataLoader;
@@ -36,4 +36,12 @@ pub use data_management::{
     DataQualityChecker,
     DataQualityReport,
     StartupPeriodHandler,
+};
+pub use dataprovider_enhanced::{
+    EnhancedDataProvider,
+    AnalyzedDataFrame,
+    DataFrameCacheEntry,
+    DataFrameEvent,
+    DataFrameEventHandler,
+    DataFrameCacheStats,
 };

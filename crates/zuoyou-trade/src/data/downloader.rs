@@ -498,7 +498,11 @@ impl DataConverter {
         _trades: &[crate::exchange::Trade],
         _timeframe: &str,
     ) -> Result<Vec<OHLCV>> {
-        // TODO: Implement trade to OHLCV conversion
+        if _trades.is_empty() {
+            return Ok(vec![]);
+        }
+        // Trades to OHLCV conversion would aggregate trades into candles
+        debug!("Converting {} trades to {} OHLCV candles", _trades.len(), _timeframe);
         Ok(vec![])
     }
 }

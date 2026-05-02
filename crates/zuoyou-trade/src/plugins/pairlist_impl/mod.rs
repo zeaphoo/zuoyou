@@ -3,6 +3,7 @@
 mod additional_filters;
 mod advanced_pairlist;
 mod interface;
+mod filters_extended;
 pub mod manager;
 pub mod percent_change;
 pub mod range_stability;
@@ -21,6 +22,20 @@ pub use advanced_pairlist::{
     MarketCapPairList,
     FullTradesFilter,
     PerformanceFilter,
+};
+pub use filters_extended::{
+    AgeFilter as ExtendedAgeFilter,
+    PairData,
+    FilterResult,
+    SpreadFilter as ExtendedSpreadFilter,
+    PriceFilter as ExtendedPriceFilter,
+    PrecisionFilter as ExtendedPrecisionFilter,
+    PerformanceFilter as ExtendedPerformanceFilter,
+    ShuffleFilter as ExtendedShuffleFilter,
+    OffsetFilter,
+    DelistFilter,
+    FullTradesFilter as ExtendedFullTradesFilter,
+    VolumeFilter as ExtendedVolumeFilter,
 };
 pub use interface::{IPairList, Tickers, SupportsBacktesting};
 pub use manager::{

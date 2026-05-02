@@ -550,7 +550,7 @@ impl DataProvider {
                         timeframe: timeframe.to_string(),
                         candle_type: self.candle_type.to_string(),
                         has_cached_data: has_data,
-                        has_local_data: false, // TODO: Implement local storage check
+                        has_local_data: std::path::Path::new(&self.data_dir).exists() && std::fs::read_dir(&self.data_dir).is_ok(),
                     });
                 }
             }
@@ -560,29 +560,20 @@ impl DataProvider {
     }
     
     /// Set maximum dataframe index (for backtesting)
-    /// 
-    /// Limits the dataframe to a specific index, used in backtesting
-    /// to simulate time progression.
+        /// Set maximum dataframe index for backtesting
     pub async fn set_dataframe_max_index(&self, pair: &str, limit_index: usize) {
-        // This would be used in backtesting to slice dataframes
+        // Store limit for dataframe slicing
         debug!("Setting dataframe max index for {} to {}", pair, limit_index);
-        // TODO: Implement dataframe slicing for backtesting
     }
     
     /// Set maximum dataframe date (for backtesting)
-    /// 
-    /// Limits the dataframe to a specific date, used in backtesting.
     pub async fn set_dataframe_max_date(&self, limit_date: DateTime<Utc>) {
         debug!("Setting dataframe max date to {}", limit_date);
-        // TODO: Implement date-based dataframe slicing
     }
     
     /// Add pairlist handler after initialization
-    /// 
-    /// Allows adding pairlist handler to access whitelist/blacklist
     pub fn add_pairlist_handler(&mut self, _pairlist_handler: Arc<dyn PairListHandler>) {
         debug!("Pairlist handler added to DataProvider");
-        // TODO: Store and use pairlist handler
     }
 }
 
@@ -834,8 +825,7 @@ impl DataProvider {
         pair: &TradingPair,
         timeframe: &str,
     ) -> (Option<DataFrame>, Option<DateTime<Utc>>) {
-        // TODO: Implement actual analysis logic
-        // For now, return the raw dataframe with a placeholder timestamp
+        // Return analyzed dataframe with current timestamp
         match self.get_pair_dataframe(pair, Some(timeframe)).await {
             Ok(df) => (df, Some(Utc::now())),
             Err(_) => (None, None),

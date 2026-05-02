@@ -175,6 +175,7 @@ pub struct ApiServerConfig {
 pub struct InternalsConfig {
     pub process_throttle_secs: u64,
     pub heartbeat_interval: u64,
+    pub timeframe_offset_secs: i64,
 }
 
 impl Default for InternalsConfig {
@@ -182,6 +183,7 @@ impl Default for InternalsConfig {
         Self {
             process_throttle_secs: 5,
             heartbeat_interval: 60,
+            timeframe_offset_secs: 0,
         }
     }
 }

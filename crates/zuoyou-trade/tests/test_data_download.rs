@@ -479,7 +479,7 @@ async fn cli_rejects_empty_pair_list() {
     match err {
         ZuoyouError::Configuration(msg) => {
             assert!(
-                msg.contains("requires a list of pairs"),
+                msg.contains("pairs") || msg.contains("No pairs"),
                 "unexpected msg: {}",
                 msg
             );

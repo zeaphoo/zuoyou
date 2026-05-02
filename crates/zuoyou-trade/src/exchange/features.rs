@@ -1,5 +1,5 @@
 /// Exchange Features and Validation Module
-/// 
+///
 /// This module provides exchange-specific feature detection and configuration validation,
 /// similar to freqtrade's _ft_has system.
 
@@ -14,61 +14,61 @@ use tracing::warn;
 pub struct ExchangeFeatures {
     /// OHLCV/K线数据是否有历史记录
     pub ohlcv_has_history: bool,
-    
+
     /// OHLCV每次请求的K线数量限制
     pub ohlcv_candle_limit: usize,
-    
+
     /// 是否支持交易所止损单
     pub stoploss_on_exchange: bool,
-    
+
     /// 支持的止损订单类型
     pub stoploss_order_types: HashMap<String, String>,
-    
+
     /// 止损单查询是否需要特殊标志
     pub stoploss_query_requires_stop_flag: bool,
-    
+
     /// 止损价格参数名称
     pub stop_price_param: String,
-    
+
     /// 止损价格返回值名称
     pub stop_price_prop: String,
-    
+
     /// 成交数据是否有历史记录
     pub trades_has_history: bool,
-    
+
     /// Ticker数据是否包含买一卖一价格
     pub tickers_have_bid_ask: bool,
-    
+
     /// Ticker数据是否包含价格
     pub tickers_have_price: bool,
-    
+
     /// 订单簿L2限制范围
     pub l2_limit_range: Vec<usize>,
-    
+
     /// 订单簿L2是否需要指定limit
     pub l2_limit_range_required: bool,
-    
+
     /// 支持的时间效力策略
     pub order_time_in_force: Vec<String>,
-    
+
     /// 市价单是否需要价格参数
     pub market_order_requires_price: bool,
-    
+
     /// 是否启用WebSocket
     pub ws_enabled: bool,
-    
-    /// 是否总是需要API密钥（某些交易所公开数据也需要）
+
+    /// 是否总是需要API密钥(某些交易所公开数据也需要)
     pub always_require_api_keys: bool,
-    
+
     /// 止损单是否阻塞资产
     pub stoploss_blocks_assets: bool,
-    
+
     /// 资金费率K线限制
     pub funding_fee_candle_limit: usize,
-    
+
     /// 下载数据时是否支持并行快速下载
     pub download_data_parallel_quick: bool,
-    
+
     /// Exchange-specific overrides for capability checks
     pub exchange_has_overrides: HashMap<String, bool>,
 }
@@ -106,7 +106,7 @@ impl ExchangeFeatures {
         let mut stoploss_order_types = HashMap::new();
         stoploss_order_types.insert("limit".to_string(), "limit".to_string());
         stoploss_order_types.insert("market".to_string(), "market".to_string());
-        
+
         Self {
             stoploss_on_exchange: true,
             stoploss_order_types,
@@ -117,12 +117,12 @@ impl ExchangeFeatures {
             ..Default::default()
         }
     }
-    
+
     /// Get Bitget-specific features
     pub fn bitget() -> Self {
         let mut stoploss_order_types = HashMap::new();
         stoploss_order_types.insert("limit".to_string(), "limit".to_string());
-        
+
         Self {
             stoploss_on_exchange: true,
             stoploss_order_types,
@@ -132,12 +132,12 @@ impl ExchangeFeatures {
             ..Default::default()
         }
     }
-    
+
     /// Get OKX-specific features
     pub fn okx() -> Self {
         let mut stoploss_order_types = HashMap::new();
         stoploss_order_types.insert("limit".to_string(), "limit".to_string());
-        
+
         Self {
             ohlcv_candle_limit: 100, // OKX special limit
             stoploss_on_exchange: true,
@@ -148,13 +148,13 @@ impl ExchangeFeatures {
             ..Default::default()
         }
     }
-    
+
     /// Get Bybit-specific features
     pub fn bybit() -> Self {
         let mut stoploss_order_types = HashMap::new();
         stoploss_order_types.insert("limit".to_string(), "limit".to_string());
         stoploss_order_types.insert("market".to_string(), "market".to_string());
-        
+
         Self {
             stoploss_on_exchange: true,
             stoploss_order_types,
@@ -164,7 +164,7 @@ impl ExchangeFeatures {
             ..Default::default()
         }
     }
-    
+
     /// Get features for exchange by name
     pub fn for_exchange(name: &str) -> Self {
         match name.to_lowercase().as_str() {
@@ -190,7 +190,7 @@ impl ExchangeValidator {
             exchange_name: exchange_name.to_string(),
         }
     }
-    
+
     /// Validate timeframe is supported
     pub fn validate_timeframe(&self, timeframe: &str) -> Result<()> {
         // Check if timeframe is in valid format
@@ -199,7 +199,7 @@ impl ExchangeValidator {
                 "Timeframe cannot be empty".to_string()
             ));
         }
-        
+
         // Check if timeframe < 1m (not supported)
         let minutes = self.parse_timeframe_minutes(timeframe)?;
         if minutes < 1 {
@@ -207,10 +207,10 @@ impl ExchangeValidator {
                 "Timeframes < 1m are currently not supported".to_string()
             ));
         }
-        
+
         Ok(())
     }
-    
+
     /// Validate order types are supported
     pub fn validate_ordertypes(&self, order_types: &HashMap<String, String>) -> Result<()> {
         // Check if market orders are supported
@@ -221,13 +221,13 @@ impl ExchangeValidator {
                 ));
             }
         }
-        
+
         // Check stoploss order types
         self.validate_stop_ordertypes(order_types)?;
-        
+
         Ok(())
     }
-    
+
     /// Validate stoploss order types
     pub fn validate_stop_ordertypes(&self, order_types: &HashMap<String, String>) -> Result<()> {
         if order_types.get("stoploss_on_exchange") == Some(&"true".to_string()) {
@@ -237,10 +237,10 @@ impl ExchangeValidator {
                 ));
             }
         }
-        
+
         Ok(())
     }
-    
+
     /// Validate order time in force policies
     pub fn validate_order_time_in_force(&self, time_in_force: &HashMap<String, String>) -> Result<()> {
         for (key, value) in time_in_force {
@@ -253,10 +253,10 @@ impl ExchangeValidator {
                 ));
             }
         }
-        
+
         Ok(())
     }
-    
+
     /// Validate pricing configuration
     pub fn validate_pricing(&self, use_order_book: bool) -> Result<()> {
         if use_order_book {
@@ -272,10 +272,10 @@ impl ExchangeValidator {
                 ));
             }
         }
-        
+
         Ok(())
     }
-    
+
     /// Validate trade data availability
     pub fn validate_orderflow(&self, use_public_trades: bool) -> Result<()> {
         if use_public_trades && !self.features.trades_has_history {
@@ -283,53 +283,57 @@ impl ExchangeValidator {
                 format!("Trade data not available for {}. Can't use orderflow feature.", self.exchange_name)
             ));
         }
-        
+
         Ok(())
     }
-    
+
     /// Validate required startup candles don't exceed limits
     pub fn validate_startup_candles(&self, startup_candles: usize, _timeframe: &str) -> Result<()> {
         let candle_limit = self.features.ohlcv_candle_limit;
         let candle_count = startup_candles + 1; // +1 for current candle
-        
+
         // Allow up to 5 API calls per pair
         let max_allowed = candle_limit * 5;
-        
+
         if candle_count > max_allowed {
             warn!(
                 "Startup candles ({}) may require many API calls for {}",
                 startup_candles, self.exchange_name
             );
         }
-        
+
         Ok(())
     }
-    
+
     /// Get OHLCV candle limit for this exchange
     pub fn ohlcv_candle_limit(&self) -> usize {
         self.features.ohlcv_candle_limit
     }
-    
+
     /// Check if exchange supports WebSocket
     pub fn ws_enabled(&self) -> bool {
         self.features.ws_enabled
     }
-    
+
     /// Check if exchange supports stoploss on exchange
     pub fn stoploss_on_exchange(&self) -> bool {
         self.features.stoploss_on_exchange
     }
-    
+
     /// Get exchange features
     pub fn features(&self) -> &ExchangeFeatures {
         &self.features
     }
-    
+
     /// Parse timeframe string to minutes
     fn parse_timeframe_minutes(&self, timeframe: &str) -> Result<u64> {
         let tf = timeframe.to_lowercase();
-        
-        if tf.ends_with('m') {
+
+        if tf.ends_with('s') {
+            // Seconds - convert to minutes (will be < 1 for any value < 60s)
+            let secs = tf.trim_end_matches('s').parse::<u64>().unwrap_or(0);
+            Ok(secs / 60) // Returns 0 for any value < 60s
+        } else if tf.ends_with('m') {
             Ok(tf.trim_end_matches('m').parse::<u64>().unwrap_or(1))
         } else if tf.ends_with('h') {
             Ok(tf.trim_end_matches('h').parse::<u64>().unwrap_or(1) * 60)
@@ -346,7 +350,7 @@ impl ExchangeValidator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     #[test]
     fn test_binance_features() {
         let features = ExchangeFeatures::binance();
@@ -354,14 +358,14 @@ mod tests {
         assert_eq!(features.ohlcv_candle_limit, 1000);
         assert!(features.trades_has_history);
     }
-    
+
     #[test]
     fn test_okx_features() {
         let features = ExchangeFeatures::okx();
         assert_eq!(features.ohlcv_candle_limit, 100);
         assert!(!features.trades_has_history);
     }
-    
+
     #[test]
     fn test_validate_timeframe() {
         let validator = ExchangeValidator::new("binance");
@@ -369,14 +373,14 @@ mod tests {
         assert!(validator.validate_timeframe("1h").is_ok());
         assert!(validator.validate_timeframe("30s").is_err());
     }
-    
+
     #[test]
     fn test_validate_order_time_in_force() {
         let validator = ExchangeValidator::new("binance");
         let mut tif = HashMap::new();
         tif.insert("entry".to_string(), "GTC".to_string());
         assert!(validator.validate_order_time_in_force(&tif).is_ok());
-        
+
         tif.insert("entry".to_string(), "INVALID".to_string());
         assert!(validator.validate_order_time_in_force(&tif).is_err());
     }

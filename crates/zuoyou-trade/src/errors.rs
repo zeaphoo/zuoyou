@@ -111,6 +111,15 @@ pub enum ZuoyouError {
 
     #[error("FreqAI error: {0}")]
     FreqAI(String),
+
+    #[error("Trading bot error: {0}")]
+    TradingBot(String),
+
+    #[error("Data error: {0}")]
+    Data(String),
+
+    #[error("Notification error: {0}")]
+    Notification(String),
 }
 
 pub type Result<T> = std::result::Result<T, ZuoyouError>;
