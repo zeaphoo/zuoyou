@@ -45,3 +45,9 @@ pub use dataprovider_enhanced::{
     DataFrameEventHandler,
     DataFrameCacheStats,
 };
+
+pub mod entryexitanalysis;
+pub mod metrics;
+
+pub use entryexitanalysis::{analyze_entries_exits, EntryExitAnalysis};
+pub use metrics::{calculate_metrics, TradingMetrics};

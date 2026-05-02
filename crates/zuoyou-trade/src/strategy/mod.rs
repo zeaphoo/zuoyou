@@ -9,3 +9,9 @@ pub use interface::{IStrategy, MarketDirection};
 pub use sample_strategy::SampleStrategy;
 pub use resolver::StrategyResolver;
 pub use updater::{StrategyUpdater, UpdateSummary};
+
+pub mod validation;
+pub mod wrapper;
+
+pub use validation::{validate_strategy, validate_interface};
+pub use wrapper::StrategyWrapper;

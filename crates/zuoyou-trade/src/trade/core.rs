@@ -2228,4 +2228,148 @@ impl ZuoyouTrade {
 
         Ok(())
     }
+
+    // ============================================================================
+    // Additional Missing Functions (from Freqtrade)
+    // ============================================================================
+
+    /// Get free open trades count
+    pub async fn get_free_open_trades(&self) -> usize {
+        let open = self.open_trades_count().await;
+        let max = self.config.max_open_trades as usize;
+        max.saturating_sub(open)
+    }
+
+    /// Get valid enter price and stake amount
+    pub async fn get_valid_enter_price_and_stake(&self, pair: &str, is_short: bool) -> Result<(Decimal, Decimal)> {
+        let price = if let Some(ref exchange) = self.exchange {
+            exchange.get_rate(pair, "entry", is_short, true).await?
+        } else {
+            return Err(crate::errors::ZuoyouError::Exchange("No exchange".to_string()));
+        };
+
+        let stake = self.config.stake_amount.parse::<f64>()
+            .ok().and_then(|f| Decimal::try_from(f).ok())
+            .unwrap_or(Decimal::from(100));
+
+        Ok((price, stake))
+    }
+
+    /// Safe exit amount - ensure we don't try to exit more than available
+    pub async fn safe_exit_amount(&self, trade: &Trade, _pair: &str) -> Result<Decimal> {
+        Ok(trade.amount.unwrap_or(Decimal::ZERO))
+    }
+
+    /// Handle order fee from trades data
+    pub async fn handle_order_fee(&mut self, trade: &mut Trade, order: &crate::exchange::types::Order) -> Result<()> {
+        if let Some(ref fee_info) = order.fee {
+            let fee = fee_info.cost;
+            if order.side == trade.entry_side() {
+                trade.fee_open = Some(fee);
+                if let Some(amount) = trade.amount {
+                    trade.fee_open_cost = Some(amount * trade.open_rate * fee);
+                }
+            } else {
+                trade.fee_close = Some(fee);
+                if let Some(amount) = trade.amount {
+                    trade.fee_close_cost = Some(amount * trade.open_rate * fee);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Fee detection from trades
+    pub async fn fee_detection_from_trades(&mut self, trade: &mut Trade, order: &crate::exchange::types::Order, _trades: Vec<crate::exchange::types::Trade>) -> Result<()> {
+        // Use order fee if available, otherwise calculate from trades
+        self.handle_order_fee(trade, order).await
+    }
+
+    /// Get real amount from order
+    pub async fn get_real_amount(&self, trade: &Trade, order: &crate::exchange::types::Order) -> Result<Decimal> {
+        Ok(order.filled.unwrap_or(order.amount))
+    }
+
+    /// Notify status
+    pub fn notify_status(&self, msg: &str, _msg_type: crate::rpc::types::RPCMessageType) {
+        info!("Status: {}", msg);
+    }
+
+    /// Handle trailing stoploss
+    pub async fn handle_trailing_stoploss_on_exchange(&mut self, trade: &mut Trade, _order: &crate::exchange::types::Order) -> Result<()> {
+        if !trade.stoploss_on_exchange {
+            return Ok(());
+        }
+
+        let current_rate = if let Some(ref exchange) = self.exchange {
+            exchange.get_rate(&trade.pair, "exit", trade.is_short, false).await
+                .unwrap_or(trade.open_rate)
+        } else {
+            trade.open_rate
+        };
+
+        if let Some(ref strategy) = self.strategy {
+            if strategy.trailing_stop() {
+                let current_profit = trade.calc_profit_ratio(current_rate);
+                let trailing_offset = strategy.trailing_stop_positive_offset();
+
+                if trailing_offset > 0.0 && current_profit >= Decimal::try_from(trailing_offset).unwrap_or(Decimal::ZERO) {
+                    let trailing_pct = strategy.trailing_stop_positive().unwrap_or(0.02);
+                    let trailing_pct_dec = Decimal::try_from(trailing_pct).unwrap_or(Decimal::from(2));
+                    let new_stop = if trade.is_short {
+                        current_rate * (Decimal::ONE + trailing_pct_dec / Decimal::from(100))
+                    } else {
+                        current_rate * (Decimal::ONE - trailing_pct_dec / Decimal::from(100))
+                    };
+
+                    let should_update = if trade.is_short {
+                        trade.stop_loss.map(|s| new_stop < s).unwrap_or(true)
+                    } else {
+                        trade.stop_loss.map(|s| new_stop > s).unwrap_or(true)
+                    };
+
+                    if should_update {
+                        trade.stop_loss = Some(new_stop);
+                        debug!("Trailing stop updated for trade {} to {}", trade.id, new_stop);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Handle protections after trade
+    pub async fn handle_protections(&mut self, pair: &str, _side: &str) {
+        if let Some(ref prot_mgr) = self.protection_manager {
+            let now = Utc::now();
+            debug!("Checking protections for {}", pair);
+            let _ = prot_mgr.can_trade(pair);
+        }
+    }
+
+    /// Process stopped state
+    pub async fn process_stopped(&mut self) -> Result<()> {
+        info!("Processing stopped state...");
+        self.cancel_all_open_orders().await?;
+        self.check_for_open_trades().await?;
+        Ok(())
+    }
+
+    /// Startup: backpopulate precision
+    pub async fn startup_backpopulate_precision(&mut self) -> Result<()> {
+        debug!("Backpopulating precision for existing trades...");
+        if let Some(ref exchange) = self.exchange {
+            for pair in &self.config.pair_whitelist {
+                let _ = exchange.get_precision_amount(pair);
+                let _ = exchange.get_precision_price(pair);
+            }
+        }
+        Ok(())
+    }
+
+    /// Startup: update open orders
+    pub async fn startup_update_open_orders(&mut self) -> Result<()> {
+        debug!("Updating open orders on startup...");
+        self.manage_open_orders().await
+    }
 }

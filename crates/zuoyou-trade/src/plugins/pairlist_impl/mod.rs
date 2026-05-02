@@ -48,3 +48,13 @@ pub use percent_change::PercentChangePairList;
 pub use range_stability::RangeStabilityFilter;
 pub use static_list::StaticPairList;
 pub use volume_list::VolumePairList;
+
+pub mod market_cap;
+pub mod cross_market;
+pub mod producer;
+pub mod remote;
+
+pub use market_cap::{MarketCapPairList, MarketCapConfig};
+pub use cross_market::{CrossMarketPairList, CrossMarketConfig};
+pub use producer::{ProducerPairList, ProducerConfig};
+pub use remote::{RemotePairList, RemoteConfig};
