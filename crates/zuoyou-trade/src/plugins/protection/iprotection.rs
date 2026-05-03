@@ -108,6 +108,11 @@ impl ProtectionManager {
                 return false;
             }
         }
+
+        // Check global pair lock (pair="*" or pair="")
+        if self.is_global_locked(current_time) {
+            return false;
+        }
         
         // Check all protections
         for protection in &self.protections {
@@ -117,6 +122,44 @@ impl ProtectionManager {
         }
         
         true
+    }
+
+    /// Check if global pair lock is active - mirrors Freqtrade PairLocks.is_global_lock(side="*")
+    pub fn can_trade_global(&self) -> bool {
+        let current_time = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        
+        if self.global_stop {
+            if let Some(until) = self.global_stop_until {
+                if current_time < until {
+                    return false;
+                }
+            }
+        }
+
+        !self.is_global_locked(current_time)
+    }
+
+    /// Check if any global lock (pair="*") is active
+    fn is_global_locked(&self, current_time: u64) -> bool {
+        self.locked_pairs.iter().any(|(pair, lock)| {
+            (pair.as_str() == "*" || pair.is_empty()) && !lock.is_expired(current_time)
+        })
+    }
+
+    /// Get the longest global lock - mirrors Freqtrade PairLocks.get_pair_longest_lock("*")
+    pub fn get_global_longest_lock(&self) -> Option<PairLock> {
+        let current_time = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        
+        self.locked_pairs.iter()
+            .filter(|(pair, lock)| (pair.as_str() == "*" || pair.is_empty()) && !lock.is_expired(current_time))
+            .max_by_key(|(_, lock)| lock.unlock_time)
+            .map(|(_, lock)| lock.clone())
     }
     
     /// Lock a pair

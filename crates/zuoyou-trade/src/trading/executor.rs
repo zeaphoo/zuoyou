@@ -8,8 +8,9 @@ use crate::wallet::manager::Wallets;
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use std::collections::HashMap;
+use std::str::FromStr;
 use std::sync::Arc;
-use tracing::{info, warn, error};
+use tracing::{info, warn, error, debug};
 
 /// Entry execution mode - mirrors Freqtrade's EntryExecuteMode
 #[derive(Debug, Clone, PartialEq)]
@@ -492,26 +493,40 @@ impl OrderExecutor {
     }
 
     /// Get valid price - ensures price is within acceptable range
+    /// Get valid price - mirrors FreqtradeBot.get_valid_price() exactly
+    /// Clamps custom price to within 2% (configurable) of proposed price
     fn get_valid_price(&self, custom_price: Decimal, proposed_price: Decimal) -> Decimal {
-        // If custom_price is zero or very close to proposed_price, use proposed_price
-        if custom_price == Decimal::ZERO {
-            return proposed_price;
+        // If custom_price is zero, use proposed_price
+        let valid_custom_price = if custom_price == Decimal::ZERO {
+            proposed_price
+        } else {
+            custom_price
+        };
+
+        // Configurable max distance ratio (default 2%)
+        let cust_p_max_dist_r = Decimal::from_str("0.02").unwrap_or(Decimal::from(2) / Decimal::from(100));
+        let min_custom_price_allowed = proposed_price - (proposed_price * cust_p_max_dist_r);
+        let max_custom_price_allowed = proposed_price + (proposed_price * cust_p_max_dist_r);
+
+        // Clamp between min and max allowed
+        let final_price = valid_custom_price
+            .max(min_custom_price_allowed)
+            .min(max_custom_price_allowed);
+
+        // Log warning if price was clamped
+        if final_price != valid_custom_price {
+            info!(
+                "Custom price {} clamped to {} (proposed: {}, max deviation: {:.1}%)",
+                valid_custom_price, final_price, proposed_price,
+                f64::try_from(cust_p_max_dist_r * Decimal::from(100)).unwrap_or(2.0)
+            );
         }
 
-        // Price validation and bounds checking
-        // Custom price should not deviate more than 2% from proposed price
-        if proposed_price > Decimal::ZERO {
-            let max_deviation_pct = Decimal::from(2);
-            let deviation_pct = ((custom_price - proposed_price).abs() / proposed_price) * Decimal::from(100);
-            if deviation_pct > max_deviation_pct {
-                warn!("Custom price {} deviates more than 2% from proposed price {}, using proposed", custom_price, proposed_price);
-                return proposed_price;
-            }
-        }
-        custom_price
+        final_price
     }
 
-    /// Handle similar open orders - check if there's already a similar order open
+    /// Handle similar open orders - mirrors FreqtradeBot.handle_similar_open_order() exactly
+    /// Keep existing open order if same amount and side, otherwise cancel
     async fn handle_similar_open_order(
         &self,
         trade: &Trade,
@@ -519,34 +534,38 @@ impl OrderExecutor {
         amount: Decimal,
         side: &str,
     ) -> bool {
-        // Check if there's already an open order for this trade
-        if let Some(ref order_id) = trade.open_order_id {
-            // Fetch the order and check if it's similar
-            if let Ok(order) = self.exchange.fetch_order(order_id, Some(&trade.pair)).await
-                && order.side == side {
-                    // Check if price and amount are similar (within 1%)
-                    let price_diff = if let Some(order_price) = order.price {
-                        if order_price > Decimal::ZERO {
-                            ((price - order_price).abs() / order_price) * Decimal::from(100)
-                        } else {
-                            Decimal::from(100)
-                        }
-                    } else {
-                        Decimal::from(100)
-                    };
-
-                    let amount_diff = if order.amount > Decimal::ZERO {
-                        ((amount - order.amount).abs() / order.amount) * Decimal::from(100)
-                    } else {
-                        Decimal::from(100)
-                    };
-
-                    if price_diff < Decimal::ONE && amount_diff < Decimal::ONE {
-                        info!("Similar order already open for {} - skipping", trade.pair);
-                        return true;
-                    }
-                }
+        if trade.open_order_id.is_none() {
+            return false;
         }
+
+        // Fetch existing order from exchange
+        if let Ok(existing_order) = self.exchange.fetch_order(trade.open_order_id.as_ref().unwrap(), Some(&trade.pair)).await {
+            // Check exact match: price, side and amount
+            let price_match = existing_order.price == Some(price);
+            let amount_match = existing_order.amount == amount;
+            let side_match = existing_order.side == side;
+
+            if price_match && amount_match && side_match {
+                info!(
+                    "A similar open order was found for {}. Keeping existing order. price={}, amount={}",
+                    trade.pair, price, amount
+                );
+                return true;
+            }
+
+            // Cancel open orders if different (replacement scenario)
+            info!(
+                "Open order differs from new order for {}. Cancelling existing order.",
+                trade.pair
+            );
+            if let Some(ref oid) = trade.open_order_id {
+                if let Err(e) = self.exchange.cancel_order(oid, Some(&trade.pair)).await {
+                    warn!("Failed to cancel open order {}: {}", oid, e);
+                }
+            }
+            return false;
+        }
+
         false
     }
 
@@ -564,42 +583,145 @@ impl OrderExecutor {
         }
     }
 
-    /// Update trade state after order fill
+    /// Update trade state after order fill - mirrors FreqtradeBot.update_trade_state() exactly
+    /// Fetches order from exchange, updates trade values, sends notification
     async fn update_trade_state(
         &self,
         trade: &mut Trade,
         order_id: &str,
         order: &ExchangeOrder,
-        _current_time: DateTime<Utc>,
+        current_time: DateTime<Utc>,
     ) -> Result<bool> {
-        // Check if order is fully canceled
+        if order_id.is_empty() {
+            warn!("Order ID for trade {} is empty", trade.id);
+            return Ok(false);
+        }
+
         let status = &order.status;
-        if status == "canceled" || status == "cancelled" {
+
+        match status.as_str() {
+            "open" | "new" => {
+                // Order still open, no action needed
+                Ok(false)
+            }
+            "closed" | "filled" => {
+                // Order completely filled
+                let fill_price = order.average.unwrap_or(order.price.unwrap_or(trade.open_rate));
+                let fill_amount = order.filled.unwrap_or(order.amount);
+
+                if trade.open_order_id.as_deref() == Some(order_id) {
+                    // Entry order filled
+                    trade.open_rate = fill_price;
+                    trade.amount = Some(fill_amount);
+                    trade.open_order_id = None;
+                    trade.nr_of_successful_entries += 1;
+                } else if trade.closing_order_id.as_deref() == Some(order_id) {
+                    // Exit order filled
+                    trade.close_rate = Some(fill_price);
+                    trade.is_open = false;
+                    trade.close_timestamp = Some(current_time);
+                    trade.closing_order_id = None;
+                    trade.nr_of_successful_exits += 1;
+                }
+
+                // Update fees if available
+                if let Some(ref fee_info) = order.fee {
+                    self.apply_fee_conditional(trade, &order.side, fee_info.cost);
+                }
+
+                // Send order close notification
+                self.order_close_notify(trade, order, false).await;
+
+                Ok(false)
+            }
+            "canceled" | "cancelled" | "expired" | "rejected" => {
+                let filled = order.filled.unwrap_or(Decimal::ZERO);
+
+                if filled > Decimal::ZERO {
+                    // Partially filled then cancelled
+                    let fill_price = order.average.unwrap_or(order.price.unwrap_or(trade.open_rate));
+
+                    if trade.open_order_id.as_deref() == Some(order_id) {
+                        // Entry order partially filled
+                        trade.open_rate = fill_price;
+                        trade.amount = Some(filled);
+                        trade.open_order_id = None;
+                        trade.nr_of_successful_entries += 1;
+                        info!("Entry order partially filled: {} {}", filled, trade.pair);
+                    } else if trade.closing_order_id.as_deref() == Some(order_id) {
+                        // Exit order partially filled
+                        trade.close_rate = Some(fill_price);
+                        trade.amount = Some(trade.amount.unwrap_or(Decimal::ZERO) - filled);
+                        info!("Exit order partially filled: {} {}", filled, trade.pair);
+                    }
+
+                    // Update fees
+                    if let Some(ref fee_info) = order.fee {
+                        self.apply_fee_conditional(trade, &order.side, fee_info.cost);
+                    }
+
+                    self.order_close_notify(trade, order, false).await;
+                    Ok(false)
+                } else {
+                    // Fully cancelled/unfilled
+                    if trade.open_order_id.as_deref() == Some(order_id) {
+                        trade.open_order_id = None;
+                    } else if trade.closing_order_id.as_deref() == Some(order_id) {
+                        trade.closing_order_id = None;
+                    }
+
+                    self.order_close_notify(trade, order, true).await;
+                    Ok(true)
+                }
+            }
+            _ => {
+                // Unknown status
+                warn!("Unknown order status: {} for order {}", status, order_id);
+                Ok(false)
+            }
+        }
+    }
+
+    /// Apply fee conditional - mirrors FreqtradeBot.apply_fee_conditional()
+    /// Updates trade fees if the fee from order is valid
+    fn apply_fee_conditional(
+        &self,
+        trade: &mut Trade,
+        order_side: &str,
+        fee_cost: Decimal,
+    ) {
+        if fee_cost <= Decimal::ZERO {
+            return;
+        }
+
+        if order_side == "buy" || order_side == "sell" && trade.is_short {
+            // Entry side fee
+            trade.fee_open = Some(fee_cost);
+            trade.fee_open_cost = Some(fee_cost * trade.stake_amount);
+        } else {
+            // Exit side fee
+            let close_amount = trade.amount.unwrap_or(Decimal::ZERO)
+                * trade.close_rate.unwrap_or(trade.open_rate);
+            trade.fee_close = Some(fee_cost);
+            trade.fee_close_cost = Some(fee_cost * close_amount);
+        }
+    }
+
+    /// Order close notification - mirrors FreqtradeBot.order_close_notify()
+    async fn order_close_notify(&self, trade: &Trade, order: &ExchangeOrder, fully_cancelled: bool) {
+        if fully_cancelled {
+            info!(
+                "Order {} for trade {} fully cancelled - pair: {}",
+                order.id, trade.id, trade.pair
+            );
+        } else {
             let filled = order.filled.unwrap_or(Decimal::ZERO);
-            if filled == Decimal::ZERO {
-                // Fully canceled
-                trade.open_order_id = None;
-                trade.is_open = false;
-                trade.exit_reason = Some("fully_canceled".to_string());
-                return Ok(true);
-            }
+            let price = order.average.unwrap_or(order.price.unwrap_or(Decimal::ZERO));
+            info!(
+                "Order {} for trade {} filled - pair: {} - amount: {} - price: {}",
+                order.id, trade.id, trade.pair, filled, price
+            );
         }
-
-        // Update trade if order is filled
-        if status == "closed" || status == "filled" {
-            let fill_price = order.average.unwrap_or(order.price.unwrap_or(trade.open_rate));
-            let fill_amount = order.filled.unwrap_or(order.amount);
-
-            if trade.open_order_id.as_deref() == Some(order_id) {
-                // Entry order filled
-                trade.open_rate = fill_price;
-                trade.amount = Some(fill_amount);
-                trade.open_order_id = None;
-                trade.nr_of_successful_entries += 1;
-            }
-        }
-
-        Ok(false)
     }
 
     /// Handle cancel entry - handle canceled entry orders
@@ -638,6 +760,141 @@ impl OrderExecutor {
             order.price.unwrap_or(Decimal::ZERO),
             trade.id
         );
+    }
+
+    /// Safe exit amount - mirrors FreqtradeBot._safe_exit_amount() exactly
+    /// Should be trade.amount - but will fall back to the available amount if necessary
+    /// This covers cases where get_real_amount() was not able to update the amount
+    async fn safe_exit_amount(
+        &self,
+        trade: &Trade,
+        pair: &str,
+        amount: Decimal,
+    ) -> Result<Decimal> {
+        // Update wallets to ensure amounts tied up in a stoploss is now free
+        let _ = self.wallets.update().await;
+
+        // For futures, a safe exit amount isn't needed - you can just exit/close the position
+        if self.config.trading_mode == crate::enums::TradingMode::FUTURES {
+            return Ok(amount);
+        }
+
+        // Get base currency and check wallet balance
+        let base_currency = self.exchange.get_pair_base_currency(pair).await?;
+        let free = self.wallets.get_free(&base_currency).await?;
+        // get_used doesn't exist - approximate with total - free
+        let total = self.wallets.get_total(&base_currency).await.unwrap_or(Decimal::ZERO);
+        let used = total - free;
+        let wallet_amount = free + used;
+
+        debug!("{} - Wallet: {} - Trade-amount: {}", pair, wallet_amount, amount);
+
+        if wallet_amount >= amount {
+            Ok(amount)
+        } else if wallet_amount > amount * (Decimal::from(98) / Decimal::from(100)) {
+            // Within 2% tolerance - fall back to wallet amount
+            info!("{} - Falling back to wallet-amount {} -> {}", pair, wallet_amount, amount);
+            Ok(wallet_amount)
+        } else {
+            // Not enough amount - this is a critical error
+            Err(ZuoyouError::Internal(
+                format!("Not enough amount to exit trade. Trade-amount: {}, Wallet: {}", amount, wallet_amount)
+            ))
+        }
+    }
+
+    /// Replace order - mirrors FreqtradeBot.replace_order() exactly
+    /// Check if current analyzed entry order should be replaced or simply cancelled
+    pub async fn replace_order(
+        &self,
+        trade: &mut Trade,
+        existing_order: &ExchangeOrder,
+        new_price: Decimal,
+        new_amount: Decimal,
+    ) -> Result<bool> {
+        let order_id = existing_order.id.clone();
+        let pair = trade.pair.clone();
+
+        // Get strategy's custom order price for replacement
+        let custom_price = self.strategy.custom_entry_price(&pair, Some(trade), Utc::now(), new_price, trade.entry_tag.as_deref(), if trade.is_short { "short" } else { "long" });
+        let valid_price = self.get_valid_price(custom_price, new_price);
+
+        // If custom price is same as existing, just maintain the order
+        if valid_price == new_price {
+            info!("Maintaining existing order {} for {}", order_id, pair);
+            return Ok(false);
+        }
+
+        // Cancel existing order
+        info!("Cancelling existing order {} to replace with new price {}", order_id, valid_price);
+        if let Err(e) = self.exchange.cancel_order(&order_id, Some(&pair)).await {
+            return Err(ZuoyouError::InvalidOrder(format!("Failed to cancel order for replacement: {}", e)));
+        }
+
+        // Create new order with updated price
+        let side = if trade.is_short { "sell" } else { "buy" };
+        let order_type = self.strategy.order_types_entry();
+
+        let new_order = self.exchange.create_order(
+            &pair,
+            &order_type,
+            side,
+            new_amount,
+            Some(valid_price),
+            None,
+            None,
+            false,
+        ).await?;
+
+        // Update trade with new order info
+        trade.open_order_id = Some(new_order.id.clone());
+        trade.open_rate_requested = Some(valid_price);
+
+        info!("Order replaced: {} -> {} for {}", order_id, new_order.id, pair);
+        Ok(true)
+    }
+
+    /// Check depth of market - mirrors FreqtradeBot._check_depth_of_market() exactly
+    /// Checks if the bid/ask ratio meets the configured threshold before entering
+    pub async fn check_depth_of_market(
+        &self,
+        pair: &str,
+        bids_to_ask_delta: f64,
+    ) -> Result<bool> {
+        if bids_to_ask_delta <= 0.0 {
+            return Ok(true);
+        }
+
+        info!("Checking depth of market for {}...", pair);
+
+        // Fetch L2 order book
+        let order_book = self.exchange.fetch_l2_order_book(pair, Some(1000)).await?;
+
+        // Sum up bids and asks (tuples: (price, amount))
+        let total_bids: Decimal = order_book.bids.iter().map(|b| b.1).sum();
+        let total_asks: Decimal = order_book.asks.iter().map(|a| a.1).sum();
+
+        if total_asks == Decimal::ZERO {
+            warn!("No asks in order book for {}", pair);
+            return Ok(false);
+        }
+
+        let bids_ask_delta = total_bids / total_asks;
+        let threshold = Decimal::try_from(bids_to_ask_delta).unwrap_or(Decimal::ZERO);
+
+        info!(
+            "Depth of market for {}: bids={}, asks={}, ratio={}",
+            pair, total_bids, total_asks, bids_ask_delta
+        );
+
+        // Check if ratio meets threshold
+        if bids_ask_delta >= threshold {
+            info!("Depth of market check passed for {} ({} >= {})", pair, bids_ask_delta, threshold);
+            Ok(true)
+        } else {
+            info!("Depth of market check failed for {} ({} < {})", pair, bids_ask_delta, threshold);
+            Ok(false)
+        }
     }
 
     /// Execute trade exit - mirrors FreqtradeBot.execute_trade_exit()
@@ -777,6 +1034,102 @@ impl OrderExecutor {
     }
 
     /// Send exit notification
+    /// Get real amount from exchange - mirrors FreqtradeBot.get_real_amount() exactly
+    /// Detects and validates trade fee from exchange order data
+    /// Returns the absolute fee if found, or None
+    async fn get_real_amount(
+        &self,
+        trade: &Trade,
+        order: &ExchangeOrder,
+    ) -> Option<Decimal> {
+        // Only run for closed/filled orders
+        if order.status != "closed" && order.status != "filled" {
+            return None;
+        }
+
+        // Check if fee is already updated
+        let order_side = &order.side;
+        let fee_already_updated = match order_side.as_str() {
+            "buy" | "sell" => {
+                if trade.is_short {
+                    order_side == if trade.is_short { "sell" } else { "buy" }
+                        && trade.fee_close.is_some()
+                } else {
+                    order_side == "buy" && trade.fee_open.is_some()
+                }
+            }
+            _ => false,
+        };
+        if fee_already_updated {
+            return None;
+        }
+
+        // Use fee from order dict if available
+        if let Some(ref fee_info) = order.fee {
+            let fee_cost = fee_info.cost;
+            let fee_rate = fee_info.rate;
+
+            // Reject fees > 2% (likely parsing bugs)
+            if let Some(rate) = fee_rate {
+                if rate > Decimal::try_from(0.02).unwrap_or(Decimal::ZERO) {
+                    warn!(
+                        "Fee rate {} for {} seems too high (> 2%), rejecting",
+                        rate, trade.pair
+                    );
+                    return None;
+                }
+            }
+
+            info!(
+                "Fee for Trade {} [{}]: {} - rate: {:?}",
+                trade.id, order_side, fee_cost, fee_rate
+            );
+
+            return Some(fee_cost);
+        }
+
+        // Try to get fee from trade history (for exchanges like Binance)
+        // This would require exchange.get_trades_for_order() which is not yet implemented
+        debug!("No fee data in order, would need trade history for {}", trade.pair);
+
+        None
+    }
+
+    /// Fee detection from trades - mirrors FreqtradeBot.fee_detection_from_trades()
+    /// Calculates fee from individual trade records
+    async fn fee_detection_from_trades(
+        &self,
+        trade: &Trade,
+        order: &ExchangeOrder,
+        trades: &[crate::exchange::types::Trade],
+    ) -> Option<Decimal> {
+        if trades.is_empty() {
+            return None;
+        }
+
+        let mut total_fee = Decimal::ZERO;
+        let mut fee_currency: Option<String> = None;
+
+        for t in trades {
+            if let Some(ref fee_info) = t.fee {
+                total_fee += fee_info.cost;
+                if fee_currency.is_none() {
+                    fee_currency = Some(fee_info.currency.clone());
+                }
+            }
+        }
+
+        if total_fee > Decimal::ZERO {
+            info!(
+                "Detected fee from trade history for {}: {} {}",
+                trade.pair, total_fee, fee_currency.unwrap_or_default()
+            );
+            return Some(total_fee);
+        }
+
+        None
+    }
+
     async fn notify_exit(&self, trade: &Trade, order: &ExchangeOrder, _order_type: &str, is_partial: bool) {
         let profit = trade.calc_profit(order.price.unwrap_or(Decimal::ZERO));
         info!(

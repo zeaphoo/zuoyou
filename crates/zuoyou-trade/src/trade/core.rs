@@ -17,7 +17,7 @@ use crate::constants::{
 };
 use rust_decimal::Decimal;
 use std::sync::Arc;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use tracing::{info, debug, error, warn};
 use chrono::{DateTime, Utc};
 
@@ -37,6 +37,8 @@ pub struct ZuoyouTrade {
     #[allow(dead_code)]
     order_manager: Option<OrderManager>,
     trade_repository: Option<TradeRepository>,
+    /// Exit lock - prevents concurrent exit operations (mirrors Freqtrade._exit_lock)
+    exit_lock: Arc<Mutex<()>>,
 }
 
 impl ZuoyouTrade {
@@ -54,6 +56,9 @@ impl ZuoyouTrade {
         // Initialize message queue
         let message_queue = Arc::new(MessageQueue::new(1000)); // Max 1000 messages
 
+        // Initialize exit lock - prevents concurrent exit operations
+        let exit_lock = Arc::new(Mutex::new(()));
+
         Ok(Self {
             config,
             state: BotState::new(),
@@ -68,6 +73,7 @@ impl ZuoyouTrade {
             protection_manager: Some(ProtectionManager::new()),
             order_manager: None,
             trade_repository: None,
+            exit_lock,
         })
     }
 
@@ -259,10 +265,25 @@ impl ZuoyouTrade {
         Ok(())
     }
 
-    /// Check for entry signals - mirrors FreqtradeBot.enter_positions()
+    /// Check for entry signals - mirrors FreqtradeBot.enter_positions() exactly
     async fn check_entry_signals(&mut self) -> Result<()> {
         let pairs = self.config.whitelist.clone();
-        let _current_time = chrono::Utc::now();
+        let current_time = chrono::Utc::now();
+
+        // Step 1: Check global pair lock - mirrors Freqtrade PairLocks.is_global_lock(side="*")
+        if let Some(ref prot_mgr) = self.protection_manager {
+            if !prot_mgr.can_trade_global() {
+                if let Some(lock) = prot_mgr.get_global_longest_lock() {
+                    info!(
+                        "Global pairlock active until {}. Not creating new trades, reason: {}",
+                        chrono::DateTime::from_timestamp(lock.unlock_time as i64, 0).unwrap_or_default().format("%Y-%m-%d %H:%M:%S"), lock.reason
+                    );
+                } else {
+                    info!("Global pairlock active. Not creating new trades.");
+                }
+                return Ok(());
+            }
+        }
 
         for pair in pairs {
             // Check if max open trades reached

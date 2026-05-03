@@ -61,6 +61,20 @@ impl PairLockManager {
             .filter(|lock| lock.pair == pair && lock.is_active(now))
             .collect()
     }
+
+    /// Check if global lock is active (pair="*" or pair="") - mirrors Freqtrade PairLocks.is_global_lock()
+    pub fn is_global_lock(locks: &[PairLock], now: DateTime<Utc>) -> bool {
+        locks.iter().any(|lock| {
+            (lock.pair == "*" || lock.pair.is_empty()) && lock.is_active(now)
+        })
+    }
+
+    /// Get the longest global lock - mirrors Freqtrade PairLocks.get_pair_longest_lock("*")
+    pub fn get_global_longest_lock(locks: &[PairLock], now: DateTime<Utc>) -> Option<&PairLock> {
+        locks.iter()
+            .filter(|lock| (lock.pair == "*" || lock.pair.is_empty()) && lock.is_active(now))
+            .max_by_key(|lock| lock.until)
+    }
 }
 
 #[cfg(test)]
