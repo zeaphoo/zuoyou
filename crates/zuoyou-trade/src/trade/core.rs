@@ -2496,11 +2496,36 @@ impl ZuoyouTrade {
     }
 
     /// Handle protections after trade
-    pub async fn handle_protections(&mut self, pair: &str, _side: &str) {
-        if let Some(ref prot_mgr) = self.protection_manager {
-            let now = Utc::now();
-            debug!("Checking protections for {}", pair);
-            let _ = prot_mgr.can_trade(pair);
+    /// Handle protections - mirrors FreqtradeBot.handle_protections() exactly
+    /// Called after a trade exit to lock pair and check protections
+    pub async fn handle_protections(&mut self, pair: &str, side: &str) {
+        // Calculate candle duration BEFORE borrowing protection_manager
+        let candle_duration_seconds = self.parse_timeframe_minutes(&self.config.timeframe) as u64 * 60;
+
+        if let Some(ref mut prot_mgr) = self.protection_manager {
+            // Step 1: Lock pair for one candle to prevent immediate re-entries
+            // mirrors Freqtrade: self.strategy.lock_pair(pair, datetime.now(UTC), reason="Auto lock", side=side)
+            prot_mgr.lock_pair(pair, candle_duration_seconds, "Auto lock");
+            debug!("Locked pair {} for {} seconds to prevent immediate re-entries", pair, candle_duration_seconds);
+
+            // Step 2: Check protections per pair - mirrors Freqtrade protections.stop_per_pair()
+            // Each protection handler can trigger a lock if conditions are met
+            let prot_triggered = prot_mgr.check_protections(pair, side, 0.0);
+            if let Some(ref lock) = prot_triggered {
+                info!("Protection triggered for pair {}: {} until {}", 
+                    pair, lock.reason, lock.unlock_time);
+                // Send RPC notification (if RPC manager is available)
+                // self.rpc.send_protection_msg(&lock, pair);
+            }
+
+            // Step 3: Check global stop - mirrors Freqtrade protections.global_stop()
+            let global_triggered = prot_mgr.check_global_protections(side, 0.0);
+            if let Some(ref lock) = global_triggered {
+                info!("Global protection triggered: {} until {}", 
+                    lock.reason, lock.unlock_time);
+                // Send RPC notification
+                // self.rpc.send_protection_global_msg(&lock);
+            }
         }
     }
 

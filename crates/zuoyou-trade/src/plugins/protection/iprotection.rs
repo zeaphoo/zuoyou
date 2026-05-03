@@ -22,6 +22,45 @@ pub trait IProtection: Send + Sync {
     
     /// Get configuration
     fn get_config(&self) -> ProtectionConfig;
+
+    /// Check if this protection has a per-pair stop
+    fn has_local_stop(&self) -> bool {
+        false
+    }
+
+    /// Check if this protection has a global stop
+    fn has_global_stop(&self) -> bool {
+        false
+    }
+
+    /// Stop per pair - returns lock info if triggered
+    fn stop_per_pair(
+        &self,
+        _pair: &str,
+        _current_time: u64,
+        _side: &str,
+        _starting_balance: f64,
+    ) -> Option<ProtectionLockInfo> {
+        None
+    }
+
+    /// Global stop - returns lock info if triggered
+    fn global_stop(
+        &self,
+        _current_time: u64,
+        _side: &str,
+        _starting_balance: f64,
+    ) -> Option<ProtectionLockInfo> {
+        None
+    }
+}
+
+/// Protection lock info returned by stop_per_pair and global_stop
+#[derive(Debug, Clone)]
+pub struct ProtectionLockInfo {
+    pub until: u64,
+    pub reason: String,
+    pub lock_side: String,
 }
 
 /// Protection configuration
@@ -280,6 +319,91 @@ impl ProtectionManager {
     /// Get number of protections
     pub fn protection_count(&self) -> usize {
         self.protections.len()
+    }
+
+    /// Check protections per pair - mirrors Freqtrade ProtectionManager.stop_per_pair()
+    /// Iterates through all protection handlers and checks if any triggers a lock
+    pub fn check_protections(&mut self, pair: &str, side: &str, starting_balance: f64) -> Option<PairLock> {
+        let current_time = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+
+        for protection in &self.protections {
+            if protection.has_local_stop() {
+                if let Some(lock_info) = protection.stop_per_pair(pair, current_time, side, starting_balance) {
+                    // Check if pair is already locked
+                    if !self.is_pair_locked(pair, lock_info.until, side) {
+                        let reason = lock_info.reason.clone();
+                        let lock = PairLock {
+                            pair: pair.to_string(),
+                            lock_time: current_time,
+                            unlock_time: lock_info.until,
+                            reason: reason.clone(),
+                            active: true,
+                        };
+                        debug!("Protection triggered for pair {}: {} until {}", pair, reason, lock_info.until);
+                        self.locked_pairs.insert(pair.to_string(), lock.clone());
+                        self.history.push(ProtectionEvent {
+                            pair: pair.to_string(),
+                            lock_time: current_time,
+                            unlock_time: lock_info.until,
+                            reason,
+                            protection_type: "local_stop".to_string(),
+                        });
+                        return Some(lock);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Check global protections - mirrors Freqtrade ProtectionManager.global_stop()
+    /// Iterates through all protection handlers and checks if any triggers a global lock
+    pub fn check_global_protections(&mut self, side: &str, starting_balance: f64) -> Option<PairLock> {
+        let current_time = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+
+        for protection in &self.protections {
+            if protection.has_global_stop() {
+                if let Some(lock_info) = protection.global_stop(current_time, side, starting_balance) {
+                    // Check if global lock is already active
+                    if !self.is_global_locked(current_time) {
+                        let reason = lock_info.reason.clone();
+                        let lock = PairLock {
+                            pair: "*".to_string(),
+                            lock_time: current_time,
+                            unlock_time: lock_info.until,
+                            reason: reason.clone(),
+                            active: true,
+                        };
+                        debug!("Global protection triggered: {} until {}", reason, lock_info.until);
+                        self.locked_pairs.insert("*".to_string(), lock.clone());
+                        self.history.push(ProtectionEvent {
+                            pair: "*".to_string(),
+                            lock_time: current_time,
+                            unlock_time: lock_info.until,
+                            reason,
+                            protection_type: "global_stop".to_string(),
+                        });
+                        return Some(lock);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Check if a pair is locked until a specific time
+    fn is_pair_locked(&self, pair: &str, until_time: u64, side: &str) -> bool {
+        if let Some(lock) = self.locked_pairs.get(pair) {
+            lock.unlock_time > until_time && lock.active
+        } else {
+            false
+        }
     }
 }
 
