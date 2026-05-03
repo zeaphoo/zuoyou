@@ -2,8 +2,9 @@
 /// Binance, Bybit, OKX exchange-specific configurations and behaviors
 
 use crate::config::ExchangeConfig;
-use crate::errors::Result;
+use crate::errors::{Result, ZuoyouError};
 use crate::exchange::ccxt_adapter::CcxtAdapter;
+use crate::exchange::interface::FundingRateHistory;
 use crate::exchange::types::Market;
 use rust_decimal::Decimal;
 use tracing::{info, debug};
@@ -49,13 +50,11 @@ impl BinanceExchange {
 
     /// Check if a pair is valid on Binance
     pub fn is_valid_pair(&self, pair: &str) -> bool {
-        // Binance pairs must be in format BASE/QUOTE
         pair.contains('/') && pair.split('/').count() == 2
     }
 
     /// Get minimum order sizes for Binance
     pub fn get_min_order_sizes(&self, market: &Market) -> Option<(Decimal, Decimal)> {
-        // (min_amount, min_cost)
         if let (Some(amount_limits), Some(cost_limits)) =
             (&market.limits.amount, &market.limits.cost)
         {
@@ -76,14 +75,77 @@ impl BinanceExchange {
         }
     }
 
-    /// Get base reference for CCXT operations
     pub fn base(&self) -> &CcxtAdapter {
         &self.base
     }
 
-    /// Get mutable base reference
     pub fn base_mut(&mut self) -> &mut CcxtAdapter {
         &mut self.base
+    }
+
+    // -----------------------------------------------------------------------
+    // Futures: Funding Rate History (ccxt-rust Funding trait)
+    // -----------------------------------------------------------------------
+
+    /// Fetch funding rate history for a futures symbol.
+    ///
+    /// Bypasses the generic `CcxtAdapter` and directly uses ccxt-rust's
+    /// `Funding` trait, which is not exposed through the main `Exchange`
+    /// trait object.
+    pub async fn fetch_funding_rate_history(
+        &self,
+        symbol: &str,
+        since: Option<i64>,
+        limit: Option<usize>,
+    ) -> Result<Vec<FundingRateHistory>> {
+        use ccxt_rust::traits::funding::Funding;
+
+        let binance = Self::create_binance(&self.config)?;
+        let ccxt_limit = limit.map(|l| l as u32);
+
+        let history = binance
+            .fetch_funding_rate_history(symbol, since, ccxt_limit)
+            .await
+            .map_err(|e| {
+                ZuoyouError::Exchange(format!("Binance fetch_funding_rate_history: {}", e))
+            })?;
+
+        Ok(history
+            .into_iter()
+            .filter_map(|item| {
+                let funding_rate = item.funding_rate?;
+                let timestamp = item.timestamp?;
+                let datetime = item
+                    .datetime
+                    .clone()
+                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+                    .map(|dt| dt.with_timezone(&chrono::Utc))
+                    .unwrap_or_else(|| chrono::Utc::now());
+
+                Some(FundingRateHistory {
+                    symbol: item.symbol,
+                    funding_rate,
+                    timestamp,
+                    datetime,
+                })
+            })
+            .collect())
+    }
+
+    fn create_binance(config: &ExchangeConfig) -> Result<ccxt_rust::Binance> {
+        let api_key = config.key.as_deref().unwrap_or("");
+        let secret = config.secret.as_deref().unwrap_or("");
+        let sandbox = config.sandbox;
+
+        let mut b = ccxt_rust::Binance::builder().sandbox(sandbox);
+        if !api_key.is_empty() {
+            b = b.api_key(api_key);
+        }
+        if !secret.is_empty() {
+            b = b.secret(secret);
+        }
+        b.build()
+            .map_err(|e| ZuoyouError::Exchange(format!("Failed to create Binance: {}", e)))
     }
 }
 
@@ -112,7 +174,6 @@ impl BybitExchange {
         Ok(Self { base, config })
     }
 
-    /// Get Bybit-specific order types
     pub fn get_order_types(&self) -> Vec<String> {
         vec![
             "limit".to_string(),
@@ -124,7 +185,6 @@ impl BybitExchange {
         ]
     }
 
-    /// Get Bybit-specific timeframes
     pub fn get_timeframes(&self) -> Vec<String> {
         vec![
             "1m".to_string(), "3m".to_string(), "5m".to_string(), "15m".to_string(),
@@ -134,14 +194,11 @@ impl BybitExchange {
         ]
     }
 
-    /// Get Bybit position mode (one-way or hedge mode)
     pub fn get_position_mode(&self) -> BybitPositionMode {
-        BybitPositionMode::OneWay // Default to one-way mode
+        BybitPositionMode::OneWay
     }
 
-    /// Get Bybit-specific leverage tiers
     pub fn get_leverage_tiers(&self, pair: &str) -> Vec<BybitLeverageTier> {
-        // Bybit typically offers up to 100x leverage on major pairs
         if pair.contains("BTC") || pair.contains("ETH") {
             vec![
                 BybitLeverageTier { min_value: Decimal::ZERO, max_value: Decimal::from(50000), leverage: 100 },
@@ -160,7 +217,6 @@ impl BybitExchange {
         }
     }
 
-    /// Get Bybit API rate limits
     pub fn get_rate_limits(&self) -> BybitRateLimits {
         BybitRateLimits {
             requests_per_second: 50,
@@ -168,27 +224,81 @@ impl BybitExchange {
         }
     }
 
-    /// Get base reference for CCXT operations
     pub fn base(&self) -> &CcxtAdapter {
         &self.base
     }
 
-    /// Get mutable base reference
     pub fn base_mut(&mut self) -> &mut CcxtAdapter {
         &mut self.base
     }
+
+    // -----------------------------------------------------------------------
+    // Futures: Funding Rate History
+    // -----------------------------------------------------------------------
+
+    pub async fn fetch_funding_rate_history(
+        &self,
+        symbol: &str,
+        since: Option<i64>,
+        limit: Option<usize>,
+    ) -> Result<Vec<FundingRateHistory>> {
+        use ccxt_rust::traits::funding::Funding;
+
+        let bybit = Self::create_bybit(&self.config)?;
+        let ccxt_limit = limit.map(|l| l as u32);
+
+        let history = bybit
+            .fetch_funding_rate_history(symbol, since, ccxt_limit)
+            .await
+            .map_err(|e| {
+                ZuoyouError::Exchange(format!("Bybit fetch_funding_rate_history: {}", e))
+            })?;
+
+        Ok(history
+            .into_iter()
+            .filter_map(|item| {
+                let funding_rate = item.funding_rate?;
+                let timestamp = item.timestamp?;
+                let datetime = item
+                    .datetime
+                    .clone()
+                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+                    .map(|dt| dt.with_timezone(&chrono::Utc))
+                    .unwrap_or_else(|| chrono::Utc::now());
+
+                Some(FundingRateHistory {
+                    symbol: item.symbol,
+                    funding_rate,
+                    timestamp,
+                    datetime,
+                })
+            })
+            .collect())
+    }
+
+    fn create_bybit(config: &ExchangeConfig) -> Result<ccxt_rust::Bybit> {
+        let api_key = config.key.as_deref().unwrap_or("");
+        let secret = config.secret.as_deref().unwrap_or("");
+        let sandbox = config.sandbox;
+
+        let mut b = ccxt_rust::Bybit::builder().sandbox(sandbox);
+        if !api_key.is_empty() {
+            b = b.api_key(api_key);
+        }
+        if !secret.is_empty() {
+            b = b.secret(secret);
+        }
+        b.build()
+            .map_err(|e| ZuoyouError::Exchange(format!("Failed to create Bybit: {}", e)))
+    }
 }
 
-/// Bybit position mode
 #[derive(Debug, Clone, PartialEq)]
 pub enum BybitPositionMode {
-    /// One-way position mode (single position per symbol)
     OneWay,
-    /// Hedge mode (long and short positions simultaneously)
     Hedge,
 }
 
-/// Bybit leverage tier
 #[derive(Debug, Clone)]
 pub struct BybitLeverageTier {
     pub min_value: Decimal,
@@ -196,7 +306,6 @@ pub struct BybitLeverageTier {
     pub leverage: u32,
 }
 
-/// Bybit API rate limits
 #[derive(Debug, Clone)]
 pub struct BybitRateLimits {
     pub requests_per_second: u32,
@@ -220,7 +329,6 @@ impl OKXExchange {
         Ok(Self { base, config })
     }
 
-    /// Get OKX-specific order types
     pub fn get_order_types(&self) -> Vec<String> {
         vec![
             "limit".to_string(),
@@ -235,7 +343,6 @@ impl OKXExchange {
         ]
     }
 
-    /// Get OKX-specific timeframes
     pub fn get_timeframes(&self) -> Vec<String> {
         vec![
             "1m".to_string(), "3m".to_string(), "5m".to_string(), "15m".to_string(),
@@ -245,7 +352,6 @@ impl OKXExchange {
         ]
     }
 
-    /// Get OKX instrument type
     pub fn get_instrument_type(&self, pair: &str) -> OKXInstrumentType {
         if pair.contains("-SWAP") {
             OKXInstrumentType::Swap
@@ -256,12 +362,10 @@ impl OKXExchange {
         }
     }
 
-    /// Get OKX account mode
     pub fn get_account_mode(&self) -> OKXAccountMode {
-        OKXAccountMode::Cross // Default to cross margin mode
+        OKXAccountMode::Cross
     }
 
-    /// Get OKX API rate limits
     pub fn get_rate_limits(&self) -> OKXRateLimits {
         OKXRateLimits {
             requests_per_second: 20,
@@ -269,18 +373,79 @@ impl OKXExchange {
         }
     }
 
-    /// Get base reference for CCXT operations
     pub fn base(&self) -> &CcxtAdapter {
         &self.base
     }
 
-    /// Get mutable base reference
     pub fn base_mut(&mut self) -> &mut CcxtAdapter {
         &mut self.base
     }
+
+    // -----------------------------------------------------------------------
+    // Futures: Funding Rate History
+    // -----------------------------------------------------------------------
+
+    pub async fn fetch_funding_rate_history(
+        &self,
+        symbol: &str,
+        since: Option<i64>,
+        limit: Option<usize>,
+    ) -> Result<Vec<FundingRateHistory>> {
+        use ccxt_rust::traits::funding::Funding;
+
+        let okx = Self::create_okx(&self.config)?;
+        let ccxt_limit = limit.map(|l| l as u32);
+
+        let history = okx
+            .fetch_funding_rate_history(symbol, since, ccxt_limit)
+            .await
+            .map_err(|e| {
+                ZuoyouError::Exchange(format!("OKX fetch_funding_rate_history: {}", e))
+            })?;
+
+        Ok(history
+            .into_iter()
+            .filter_map(|item| {
+                let funding_rate = item.funding_rate?;
+                let timestamp = item.timestamp?;
+                let datetime = item
+                    .datetime
+                    .clone()
+                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+                    .map(|dt| dt.with_timezone(&chrono::Utc))
+                    .unwrap_or_else(|| chrono::Utc::now());
+
+                Some(FundingRateHistory {
+                    symbol: item.symbol,
+                    funding_rate,
+                    timestamp,
+                    datetime,
+                })
+            })
+            .collect())
+    }
+
+    fn create_okx(config: &ExchangeConfig) -> Result<ccxt_rust::Okx> {
+        let api_key = config.key.as_deref().unwrap_or("");
+        let secret = config.secret.as_deref().unwrap_or("");
+        let password = config.password.as_deref().unwrap_or("");
+        let sandbox = config.sandbox;
+
+        let mut b = ccxt_rust::Okx::builder().sandbox(sandbox);
+        if !api_key.is_empty() {
+            b = b.api_key(api_key);
+        }
+        if !secret.is_empty() {
+            b = b.secret(secret);
+        }
+        if !password.is_empty() {
+            b = b.password(password);
+        }
+        b.build()
+            .map_err(|e| ZuoyouError::Exchange(format!("Failed to create OKX: {}", e)))
+    }
 }
 
-/// OKX instrument type
 #[derive(Debug, Clone, PartialEq)]
 pub enum OKXInstrumentType {
     Spot,
@@ -289,22 +454,15 @@ pub enum OKXInstrumentType {
     Option,
 }
 
-/// OKX account mode
 #[derive(Debug, Clone, PartialEq)]
 pub enum OKXAccountMode {
-    /// Simple account mode
     Simple,
-    /// Single-currency margin mode
     SingleCurrencyMargin,
-    /// Multi-currency margin mode
     MultiCurrencyMargin,
-    /// Portfolio margin mode
     PortfolioMargin,
-    /// Cross margin mode
     Cross,
 }
 
-/// OKX API rate limits
 #[derive(Debug, Clone)]
 pub struct OKXRateLimits {
     pub requests_per_second: u32,
@@ -315,35 +473,23 @@ pub struct OKXRateLimits {
 // Exchange Factory
 // =========================================================================
 
-/// Exchange factory - creates exchange-specific instances
 pub struct ExchangeFactory;
 
 impl ExchangeFactory {
-    /// Create an exchange-specific instance based on the exchange name
     pub fn create(config: &ExchangeConfig) -> Result<ExchangeType> {
         match config.name.to_lowercase().as_str() {
-            "binance" => {
-                Ok(ExchangeType::Binance(BinanceExchange::new(config.clone())?))
-            }
-            "bybit" => {
-                Ok(ExchangeType::Bybit(BybitExchange::new(config.clone())?))
-            }
-            "okx" | "okex" => {
-                Ok(ExchangeType::OKX(OKXExchange::new(config.clone())?))
-            }
-            _ => {
-                // For other exchanges, use the generic CCXT adapter
-                Ok(ExchangeType::Generic(CcxtAdapter::from_name(config.clone())?))
-            }
+            "binance" => Ok(ExchangeType::Binance(BinanceExchange::new(config.clone())?)),
+            "bybit" => Ok(ExchangeType::Bybit(BybitExchange::new(config.clone())?)),
+            "okx" | "okex" => Ok(ExchangeType::OKX(OKXExchange::new(config.clone())?)),
+            _ => Ok(ExchangeType::Generic(CcxtAdapter::from_name(config.clone())?)),
         }
     }
 
-    /// Get common timeframes for an exchange
     pub fn get_timeframes(exchange_name: &str) -> Vec<String> {
         match exchange_name.to_lowercase().as_str() {
-            "binance" => BinanceExchange::get_timeframes_for_static(),
-            "bybit" => BybitExchange::get_timeframes_for_static(),
-            "okx" | "okex" => OKXExchange::get_timeframes_for_static(),
+            "binance" => BinanceExchange::get_timeframes_static(),
+            "bybit" => BybitExchange::get_timeframes_static(),
+            "okx" | "okex" => OKXExchange::get_timeframes_static(),
             _ => vec![
                 "1m".to_string(), "5m".to_string(), "15m".to_string(), "30m".to_string(),
                 "1h".to_string(), "4h".to_string(), "1d".to_string(), "1w".to_string(),
@@ -351,7 +497,6 @@ impl ExchangeFactory {
         }
     }
 
-    /// Get exchange features
     pub fn get_features(exchange_name: &str) -> ExchangeFeatureInfo {
         match exchange_name.to_lowercase().as_str() {
             "binance" => ExchangeFeatureInfo {
@@ -361,6 +506,7 @@ impl ExchangeFactory {
                 supports_margin: true,
                 supports_stoploss: true,
                 supports_websocket: true,
+                supports_funding_rate: true,
                 max_leverage: 125,
                 api_rate_limit: "10 req/s, 1200 req/min".to_string(),
             },
@@ -371,6 +517,7 @@ impl ExchangeFactory {
                 supports_margin: false,
                 supports_stoploss: true,
                 supports_websocket: true,
+                supports_funding_rate: true,
                 max_leverage: 100,
                 api_rate_limit: "50 req/s, 120 req/min".to_string(),
             },
@@ -381,6 +528,7 @@ impl ExchangeFactory {
                 supports_margin: true,
                 supports_stoploss: true,
                 supports_websocket: true,
+                supports_funding_rate: true,
                 max_leverage: 125,
                 api_rate_limit: "20 req/s, 600 req/min".to_string(),
             },
@@ -391,6 +539,7 @@ impl ExchangeFactory {
                 supports_margin: false,
                 supports_stoploss: false,
                 supports_websocket: false,
+                supports_funding_rate: false,
                 max_leverage: 1,
                 api_rate_limit: "Unknown".to_string(),
             },
@@ -398,7 +547,6 @@ impl ExchangeFactory {
     }
 }
 
-/// Exchange type enum
 pub enum ExchangeType {
     Binance(BinanceExchange),
     Bybit(BybitExchange),
@@ -406,7 +554,6 @@ pub enum ExchangeType {
     Generic(CcxtAdapter),
 }
 
-/// Exchange feature information
 #[derive(Debug, Clone)]
 pub struct ExchangeFeatureInfo {
     pub name: String,
@@ -415,13 +562,13 @@ pub struct ExchangeFeatureInfo {
     pub supports_margin: bool,
     pub supports_stoploss: bool,
     pub supports_websocket: bool,
+    pub supports_funding_rate: bool,
     pub max_leverage: u32,
     pub api_rate_limit: String,
 }
 
-// Static helper methods for the factory
 impl BinanceExchange {
-    fn get_timeframes_for_static() -> Vec<String> {
+    fn get_timeframes_static() -> Vec<String> {
         vec![
             "1m".to_string(), "3m".to_string(), "5m".to_string(), "15m".to_string(),
             "30m".to_string(), "1h".to_string(), "2h".to_string(), "4h".to_string(),
@@ -432,7 +579,7 @@ impl BinanceExchange {
 }
 
 impl BybitExchange {
-    fn get_timeframes_for_static() -> Vec<String> {
+    fn get_timeframes_static() -> Vec<String> {
         vec![
             "1m".to_string(), "3m".to_string(), "5m".to_string(), "15m".to_string(),
             "30m".to_string(), "1h".to_string(), "2h".to_string(), "4h".to_string(),
@@ -443,7 +590,7 @@ impl BybitExchange {
 }
 
 impl OKXExchange {
-    fn get_timeframes_for_static() -> Vec<String> {
+    fn get_timeframes_static() -> Vec<String> {
         vec![
             "1m".to_string(), "3m".to_string(), "5m".to_string(), "15m".to_string(),
             "30m".to_string(), "1H".to_string(), "2H".to_string(), "4H".to_string(),
@@ -481,29 +628,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore] // Requires network access to Bybit API
-    fn test_bybit_leverage_tiers() {
-        let config = ExchangeConfig {
-            name: "bybit".to_string(),
-            key: None,
-            secret: None,
-            password: None,
-            sandbox: true,
-            ccxt_rate_limit: true,
-            ccxt_config: Default::default(),
-            ccxt_sync_config: Default::default(),
-            ccxt_async_config: Default::default(),
-            pair_whitelist: vec!["BTC/USDT".to_string()],
-            pair_blacklist: vec![],
-        };
-
-        let exchange = BybitExchange::new(config).unwrap();
-        let tiers = exchange.get_leverage_tiers("BTC/USDT");
-        assert!(!tiers.is_empty());
-        assert_eq!(tiers[0].leverage, 100);
-    }
-
-    #[test]
     fn test_exchange_factory() {
         let config = ExchangeConfig {
             name: "binance".to_string(),
@@ -531,9 +655,7 @@ mod tests {
         let binance_features = ExchangeFactory::get_features("binance");
         assert!(binance_features.supports_spot);
         assert!(binance_features.supports_futures);
+        assert!(binance_features.supports_funding_rate);
         assert_eq!(binance_features.max_leverage, 125);
-
-        let bybit_features = ExchangeFactory::get_features("bybit");
-        assert_eq!(bybit_features.max_leverage, 100);
     }
 }

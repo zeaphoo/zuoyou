@@ -478,6 +478,37 @@ impl Exchange for CcxtAdapter {
         }).collect())
     }
     
+    async fn fetch_trades(
+        &self,
+        symbol: &str,
+        since: Option<i64>,
+        limit: Option<usize>,
+    ) -> Result<Vec<Trade>> {
+        // ccxt-rust's fetch_trades takes (symbol, limit) only; no since param
+        // We fetch all available trades and filter client-side
+        let ccxt_limit = limit.map(|l| l as u32).or(Some(1000));
+        let ccxt_trades = self.exchange.fetch_trades(symbol, ccxt_limit).await
+            .map_err(|e| ZuoyouError::Exchange(format!("Failed to fetch public trades: {}", e)))?;
+        
+        // Filter by since client-side if provided
+        let filtered: Vec<Trade> = ccxt_trades.iter().filter(|t| {
+            since.map_or(true, |s| t.timestamp >= s)
+        }).map(|ccxt_trade| Trade {
+            id: ccxt_trade.id.clone().unwrap_or_default(),
+            symbol: ccxt_trade.symbol.clone(),
+            order_id: ccxt_trade.order.clone(),
+            timestamp: ccxt_trade.timestamp,
+            datetime: ccxt_trade.datetime.clone().unwrap_or_default(),
+            side: format!("{:?}", ccxt_trade.side),
+            price: ccxt_trade.price.0,
+            amount: ccxt_trade.amount.0,
+            cost: ccxt_trade.cost.map(|c| c.0).unwrap_or(Decimal::ZERO),
+            fee: None,
+        }).collect();
+        
+        Ok(filtered)
+    }
+    
     fn timeframe_to_millis(&self, timeframe: &str) -> u64 {
         match timeframe {
             "1m" => 60_000,
@@ -617,14 +648,25 @@ impl Exchange for CcxtAdapter {
         _since: Option<i64>,
         _limit: Option<usize>,
     ) -> Result<Vec<crate::exchange::interface::FundingRateHistory>> {
-        
-        
-        
-        // Capability checking requires ccxt-rust has() method exposure
-        
-        // fetch_funding_rate_history requires ccxt-rust funding rate API
-        // For now, return empty vector
-        tracing::warn!("fetch_funding_rate_history not yet implemented for ccxt-rust");
+        // TODO: ccxt-rust's funding rate API is in a separate `Funding` trait,
+        // not the main `Exchange` trait. CcxtAdapter holds `Arc<Box<dyn CcxtExchange>>`
+        // which only exposes main Exchange methods.
+        //
+        // To implement this, we need one of:
+        // 1. Downcast `dyn CcxtExchange` to `dyn Funding` trait
+        // 2. Store a separate `Arc<Box<dyn Funding>>` reference in CcxtAdapter
+        // 3. Add funding rate methods to ccxt-rust's main Exchange trait
+        //
+        // ccxt-rust does support this at the concrete exchange level
+        // (e.g. Binance implements Funding trait with fetch_funding_rate_history),
+        // but the trait object erasure prevents access through the generic adapter.
+        //
+        // Workaround: Use exchange-specific implementations (BinanceExchange, etc.)
+        // that hold concrete types and can call Funding trait methods directly.
+        tracing::warn!(
+            "fetch_funding_rate_history: ccxt-rust funding API is in separate trait. \
+            Use exchange-specific wrapper or add method to main Exchange trait."
+        );
         Ok(Vec::new())
     }
     

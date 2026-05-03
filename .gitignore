@@ -46,7 +46,6 @@ admin_password.txt
 zuoyou.db
 /data/
 /user_data/
-/ccxt-rust/
 /.qoder/
 /tradebot/
 /.links/

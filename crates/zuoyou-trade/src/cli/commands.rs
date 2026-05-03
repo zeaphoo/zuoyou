@@ -250,6 +250,8 @@ pub async fn run_download_data(args: DownloadDataArgs, config_path: Option<&std:
         },
         max_concurrent_downloads: if args.no_parallel_download { Some(1) } else { Some(5) },
         prepend: args.prepend_data,
+        new_pairs_days: args.new_pairs_days.map(|v| v as u32),
+        download_trades: args.download_trades,
     };
 
     let downloader = crate::data::downloader::DataDownloader::new(config)?;

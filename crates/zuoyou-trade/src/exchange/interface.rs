@@ -84,6 +84,9 @@ pub trait Exchange: Send + Sync {
     /// Fetch my trades
     async fn fetch_my_trades(&self, symbol: Option<&str>, since: Option<i64>, limit: Option<usize>) -> Result<Vec<Trade>>;
     
+    /// Fetch public trades for a symbol (exchange-wide, not account-specific)
+    async fn fetch_trades(&self, symbol: &str, since: Option<i64>, limit: Option<usize>) -> Result<Vec<Trade>>;
+    
     /// Get timeframe in milliseconds
     fn timeframe_to_millis(&self, timeframe: &str) -> u64;
     

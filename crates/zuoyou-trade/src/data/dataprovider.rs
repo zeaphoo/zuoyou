@@ -1,5 +1,5 @@
 /// DataProvider module
-/// 
+///
 /// This module provides data access functionality for strategies,
 /// compatible with freqtrade's DataProvider class.
 
@@ -209,7 +209,7 @@ impl DataProvider {
     }
 
     /// Get historical data for a pair
-    /// 
+    ///
     /// Returns a DataFrame with OHLCV data for the specified pair and timeframe.
     /// In live mode, this loads data from disk. In backtest mode, it loads
     /// from the backtest data store.
@@ -261,7 +261,7 @@ impl DataProvider {
     }
 
     /// Get the current price for a pair
-    /// 
+    ///
     /// In live mode, this fetches from the exchange.
     /// In backtest mode, this returns the last known price.
     pub async fn get_current_price(&self, pair: &TradingPair) -> Result<f64> {
@@ -311,7 +311,7 @@ impl DataProvider {
     }
 
     /// Get orderbook for a pair
-    /// 
+    ///
     /// Only available in live mode.
     pub async fn get_orderbook(
         &self,
@@ -322,17 +322,17 @@ impl DataProvider {
             RunMode::Live => {
                 if let Some(ref exchange) = self.exchange {
                     let ob = exchange.fetch_order_book(pair, limit).await?;
-                    
+
                     let bids = ob.bids.iter().map(|(price, amount)| LocalOrderBookEntry {
                         price: price.to_string().parse::<f64>().unwrap_or(0.0),
                         amount: amount.to_string().parse::<f64>().unwrap_or(0.0),
                     }).collect();
-                    
+
                     let asks = ob.asks.iter().map(|(price, amount)| LocalOrderBookEntry {
                         price: price.to_string().parse::<f64>().unwrap_or(0.0),
                         amount: amount.to_string().parse::<f64>().unwrap_or(0.0),
                     }).collect();
-                    
+
                     Ok(LocalOrderBook {
                         pair: pair.clone(),
                         bids,
@@ -353,7 +353,7 @@ impl DataProvider {
     }
 
     /// Get trades for a pair
-    /// 
+    ///
     /// Only available in live mode.
     pub async fn get_trades(
         &self,
@@ -366,7 +366,7 @@ impl DataProvider {
                 if let Some(ref exchange) = self.exchange {
                     let since_ts = since.map(|dt| dt.timestamp_millis());
                     let trades = exchange.fetch_my_trades(Some(pair), since_ts, limit).await?;
-                    
+
                     Ok(trades.iter().map(|t| LocalTrade {
                         id: Some(t.id.clone()),
                         timestamp: DateTime::from_timestamp_millis(t.timestamp as i64)
@@ -415,13 +415,13 @@ impl DataProvider {
             }
         }
     }
-    
+
     /// Get analyzed dataframe with indicators and signals
-    /// 
+    ///
     /// Returns the analyzed DataFrame along with the last analysis timestamp.
     /// In live mode, returns the full cached dataframe.
     /// In backtest mode, returns data up to the current backtest date.
-    /// 
+    ///
     /// Mirrors freqtrade's get_analyzed_dataframe()
     pub async fn get_analyzed_dataframe(
         &self,
@@ -429,7 +429,7 @@ impl DataProvider {
         timeframe: &str,
     ) -> Option<(DataFrame, DateTime<Utc>)> {
         let cache_key = format!("{}_{}_{}", pair, timeframe, self.candle_type);
-        
+
         // Check analyzed cache
         {
             let cache = self.analyzed_cache.read().await;
@@ -437,7 +437,7 @@ impl DataProvider {
                 return Some((df.clone(), *timestamp));
             }
         }
-        
+
         // Fallback to regular cache
         {
             let cache = self.cache.read().await;
@@ -445,45 +445,70 @@ impl DataProvider {
                 return Some((df.clone(), Utc::now()));
             }
         }
-        
+
         None
     }
-    
+
     /// Get stored historical candle (OHLCV) data
-    /// 
+    ///
     /// Retrieves historical data that has been downloaded and stored locally.
     /// This is different from get_pair_dataframe which may fetch live data.
-    /// 
+    ///
     /// Mirrors freqtrade's historic_ohlcv()
-    pub async fn historic_ohlcv(
+    pub fn historic_ohlcv(
         &self,
         pair: &TradingPair,
         timeframe: &str,
         candle_type: Option<&str>,
     ) -> Result<DataFrame> {
         let ct = candle_type.unwrap_or("spot");
-        
-        // Load from local storage
-        let df = self.data_loader.load_pair_history(
+
+        // Load from local storage using freqtrade-compatible loader
+        let config = crate::data::loader::LoadConfig {
+            fill_up_missing: false,
+            fill_strategy: crate::data::validation::FillStrategy::ForwardFill,
+            drop_incomplete: false,
+            startup_candles: 0,
+            data_format: crate::data::formats::DataFormat::Json,
+            candle_type: ct.to_string(),
+        };
+
+        let ohlcv_data = self.data_loader.load_pair_history(
             pair,
             timeframe,
-            ct,
             None, // timerange
-            None, // startup_candles
-        ).await?;
-        
+            &config,
+        )?;
+
+        // Convert Vec<OHLCV> to DataFrame
+        let df = DataFrame::new();
+        let candles: Vec<Candle> = ohlcv_data
+            .into_iter()
+            .map(|c| Candle {
+                timestamp: chrono::DateTime::from_timestamp_millis(c.timestamp)
+                    .unwrap_or_else(|| chrono::Utc::now()),
+                open: c.open.try_into().unwrap_or(0.0),
+                high: c.high.try_into().unwrap_or(0.0),
+                low: c.low.try_into().unwrap_or(0.0),
+                close: c.close.try_into().unwrap_or(0.0),
+                volume: c.volume.try_into().unwrap_or(0.0),
+            })
+            .collect();
+        let mut df = df;
+        df.candles = candles;
+
         if df.is_empty() {
             warn!("No historical data found for ({}, {}, {})", pair, timeframe, ct);
         }
-        
+
         Ok(df)
     }
-    
+
     /// Refresh latest OHLCV data for multiple pairs/timeframes
-    /// 
+    ///
     /// Batch operation to refresh multiple pairs at once.
     /// More efficient than calling refresh() multiple times.
-    /// 
+    ///
     /// Mirrors freqtrade's refresh_latest_ohlcv()
     pub async fn refresh_latest_ohlcv(
         &mut self,
@@ -492,7 +517,7 @@ impl DataProvider {
         _user_requested: bool,
     ) -> Result<HashMap<String, DataFrame>> {
         let mut results = HashMap::new();
-        
+
         for (pair, timeframe) in pairs {
             match self.get_pair_dataframe(pair, Some(timeframe)).await {
                 Ok(Some(df)) => {
@@ -507,41 +532,41 @@ impl DataProvider {
                 }
             }
         }
-        
+
         // Update last refresh timestamp
         {
             let mut last_refresh = self.last_refresh.write().await;
             *last_refresh = Some(Utc::now());
         }
-        
+
         Ok(results)
     }
-    
+
     /// Show all available pairs with their timeframes
-    /// 
+    ///
     /// Returns a comprehensive list of all pairs that have data available,
     /// along with their timeframes and candle types.
-    /// 
+    ///
     /// Mirrors freqtrade's show_all_pairs functionality
     pub async fn show_all_pairs(&self) -> Result<Vec<PairInfo>> {
         let mut pairs_info = Vec::new();
-        
+
         // Get available pairs
         let available_pairs = self.get_available_pairs(None).await?;
-        
+
         // For each pair, check what timeframes are available
         let timeframes = vec!["1m", "5m", "15m", "1h", "4h", "1d"];
-        
+
         for pair in available_pairs {
             for timeframe in &timeframes {
                 let cache_key = format!("{}_{}_{}", pair, timeframe, self.candle_type);
-                
+
                 // Check if we have data in cache
                 let has_data = {
                     let cache = self.cache.read().await;
                     cache.contains_key(&cache_key)
                 };
-                
+
                 // For simplicity, we only check cache here
                 // A full implementation would also check local storage
                 if has_data {
@@ -555,22 +580,22 @@ impl DataProvider {
                 }
             }
         }
-        
+
         Ok(pairs_info)
     }
-    
+
     /// Set maximum dataframe index (for backtesting)
         /// Set maximum dataframe index for backtesting
     pub async fn set_dataframe_max_index(&self, pair: &str, limit_index: usize) {
         // Store limit for dataframe slicing
         debug!("Setting dataframe max index for {} to {}", pair, limit_index);
     }
-    
+
     /// Set maximum dataframe date (for backtesting)
     pub async fn set_dataframe_max_date(&self, limit_date: DateTime<Utc>) {
         debug!("Setting dataframe max date to {}", limit_date);
     }
-    
+
     /// Add pairlist handler after initialization
     pub fn add_pairlist_handler(&mut self, _pairlist_handler: Arc<dyn PairListHandler>) {
         debug!("Pairlist handler added to DataProvider");
@@ -600,7 +625,7 @@ impl DataProvider {
             RunMode::Live => {
                 if let Some(ref exchange) = self.exchange {
                     let market = exchange.market(pair).await?;
-                    
+
                     Ok(LocalMarketInfo {
                         pair: market.symbol.clone(),
                         base: market.base.clone(),
@@ -665,7 +690,7 @@ impl DataProvider {
         }
 
         let exchange = self.exchange.as_ref().unwrap();
-        
+
         // Combine pairlist and helping pairs
         let mut all_pairs = pairlist.to_vec();
         if let Some(helping) = helping_pairs {
@@ -698,15 +723,15 @@ impl DataProvider {
     ) -> Result<()> {
         // Fetch from exchange (get last 500 candles)
         let ohlcv_data = exchange.fetch_ohlcv(pair, timeframe, None, Some(500)).await?;
-        
+
         // Convert to DataFrame
         let dataframe = self.ohlcv_to_dataframe(&ohlcv_data);
-        
+
         // Cache the result
         let cache_key = format!("{}_{}_{}", pair, timeframe, self.candle_type);
         let mut cache = self.cache.write().await;
         cache.insert(cache_key, dataframe);
-        
+
         Ok(())
     }
 
@@ -785,7 +810,7 @@ impl DataProvider {
     }
 
     /// Get data for an informative pair (different timeframe)
-    /// 
+    ///
     /// This is used when a strategy needs data from a different timeframe
     /// than the main trading timeframe.
     pub async fn get_informative_pair(
@@ -814,10 +839,10 @@ impl DataProvider {
     }
 
     /// Get analyzed dataframe with indicators and signals (raw variant)
-    /// 
+    ///
     /// This method returns a dataframe that has been processed by the strategy
     /// with populated indicators and entry/exit signals.
-    /// 
+    ///
     /// Returns (DataFrame, last_analyzed_time) where last_analyzed_time is the
     /// timestamp of when the dataframe was last analyzed.
     pub async fn get_analyzed_dataframe_raw(
