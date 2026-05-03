@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::errors::Result;
+use crate::errors::{Result, ZuoyouError};
 use crate::exchange::{CcxtAdapter, Exchange};
 use crate::trade::state::BotState;
 use crate::persistence::models::{Trade, Order};
@@ -562,13 +562,17 @@ impl ZuoyouTrade {
         Ok(())
     }
 
-    /// Apply trailing stop logic
+    /// Apply trailing stop logic - mirrors FreqtradeBot.handle_trailing_stoploss_on_exchange() exactly
     async fn apply_trailing_stop(
         &self,
         trade: &mut Trade,
         current_rate: Decimal,
-        _current_time: chrono::DateTime<chrono::Utc>,
+        current_time: chrono::DateTime<chrono::Utc>,
     ) {
+        if !trade.stoploss_on_exchange {
+            return;
+        }
+
         let trailing_offset = self.strategy.as_ref()
             .map(|s| s.trailing_stop_positive_offset())
             .unwrap_or(0.0);
@@ -590,32 +594,117 @@ impl ZuoyouTrade {
         }
 
         // Calculate new stoploss based on trailing stop
-        if trade.is_short {
-            // For short: stoploss is above entry
-            let new_stop = current_rate * (Decimal::ONE + Decimal::try_from(trailing_stop_pct).unwrap_or(Decimal::ZERO));
+        let new_stop = if trade.is_short {
+            current_rate * (Decimal::ONE + Decimal::try_from(trailing_stop_pct).unwrap_or(Decimal::ZERO))
+        } else {
+            current_rate * (Decimal::ONE - Decimal::try_from(trailing_stop_pct).unwrap_or(Decimal::ZERO))
+        };
 
-            // Only move stoploss down (more profitable for shorts)
-            if let Some(current_stop) = trade.stop_loss {
-                if new_stop < current_stop {
-                    trade.stop_loss = Some(new_stop);
-                    debug!("Trailing stop updated for {} (short) to {}", trade.pair, new_stop);
-                }
+        // Only move stoploss in profitable direction
+        let should_update = if let Some(current_stop) = trade.stop_loss {
+            if trade.is_short {
+                new_stop < current_stop // Move down for shorts
             } else {
-                trade.stop_loss = Some(new_stop);
+                new_stop > current_stop // Move up for longs
             }
         } else {
-            // For long: stoploss is below entry
-            let new_stop = current_rate * (Decimal::ONE - Decimal::try_from(trailing_stop_pct).unwrap_or(Decimal::ZERO));
+            true
+        };
 
-            // Only move stoploss up (more profitable for longs)
-            if let Some(current_stop) = trade.stop_loss {
-                if new_stop > current_stop {
-                    trade.stop_loss = Some(new_stop);
-                    debug!("Trailing stop updated for {} (long) to {}", trade.pair, new_stop);
-                }
+        if !should_update {
+            return;
+        }
+
+        // Step 1: Apply price precision - mirrors Freqtrade price_to_precision()
+        let stoploss_precise = if let Some(ref exchange) = self.exchange {
+            // Round down for shorts (higher is worse), round up for longs (lower is worse)
+            let rounded = if trade.is_short {
+                // For shorts, round up (less favorable)
+                let precision_str = exchange.get_precision_price(&trade.pair).unwrap_or(Decimal::from(8));
+                let precision_f64: f64 = f64::try_from(precision_str).unwrap_or(8.0);
+                let multiplier = 10f64.powf(precision_f64);
+                Decimal::try_from((f64::try_from(new_stop).unwrap_or(0.0) * multiplier).ceil() / multiplier)
+                    .unwrap_or(new_stop)
             } else {
-                trade.stop_loss = Some(new_stop);
+                // For longs, round down (less favorable)
+                let precision_str = exchange.get_precision_price(&trade.pair).unwrap_or(Decimal::from(8));
+                let precision_f64: f64 = f64::try_from(precision_str).unwrap_or(8.0);
+                let multiplier = 10f64.powf(precision_f64);
+                Decimal::try_from((f64::try_from(new_stop).unwrap_or(0.0) * multiplier).floor() / multiplier)
+                    .unwrap_or(new_stop)
+            };
+            rounded
+        } else {
+            new_stop
+        };
+
+        // Step 2: Check update beat - mirrors Freqtrade stoploss_on_exchange_interval (default 60s)
+        let update_beat_seconds = 60u64;
+        if let Some(last_update) = trade.stop_loss_last_update {
+            let elapsed = current_time.signed_duration_since(last_update).num_seconds() as u64;
+            if elapsed < update_beat_seconds {
+                debug!("Trailing stop update skipped for {} - only {}s elapsed (need {}s)",
+                    trade.pair, elapsed, update_beat_seconds);
+                return;
             }
+        }
+
+        // Step 3: Cancel existing stoploss order on exchange
+        if let Some(ref sl_order_id) = trade.stoploss_on_exchange_id {
+            info!("Cancelling current stoploss on exchange for {} (order: {})", trade.pair, sl_order_id);
+            if let Some(ref exchange) = self.exchange {
+                if let Err(e) = exchange.cancel_order(sl_order_id, Some(&trade.pair)).await {
+                    warn!("Failed to cancel stoploss order {}: {}", sl_order_id, e);
+                    return;
+                }
+            }
+        }
+
+        // Step 4: Check if trade is still open after cancellation
+        if !trade.is_open {
+            warn!("Trade {} is closed, not creating trailing stoploss order", trade.pair);
+            return;
+        }
+
+        // Step 5: Create new stoploss order
+        if let Err(e) = self.create_stoploss_on_exchange(trade, stoploss_precise).await {
+            warn!("Could not create trailing stoploss order for {}: {}", trade.pair, e);
+            return;
+        }
+
+        // Update trade state
+        trade.stop_loss = Some(stoploss_precise);
+        trade.stop_loss_last_update = Some(current_time);
+        debug!("Trailing stop updated for {} to {}", trade.pair, stoploss_precise);
+    }
+
+    /// Create stoploss order on exchange
+    async fn create_stoploss_on_exchange(
+        &self,
+        trade: &mut Trade,
+        stop_price: Decimal,
+    ) -> Result<()> {
+        if let Some(ref exchange) = self.exchange {
+            let side = if trade.is_short { "buy" } else { "sell" };
+            let amount = trade.amount.unwrap_or(Decimal::ZERO);
+
+            let order = exchange.create_order(
+                &trade.pair,
+                "stop_loss_limit",
+                side,
+                amount,
+                Some(stop_price),
+                None,
+                Some(trade.leverage),
+                false,
+            ).await?;
+
+            trade.stoploss_on_exchange_id = Some(order.id.clone());
+            trade.stoploss_on_exchange_price = Some(stop_price);
+            info!("Created stoploss order {} for {} at {}", order.id, trade.pair, stop_price);
+            Ok(())
+        } else {
+            Err(ZuoyouError::Internal("Exchange not initialized".to_string()))
         }
     }
 
@@ -1061,6 +1150,9 @@ impl ZuoyouTrade {
     }
 
     /// Handle exit order cancellation
+    /// Handle cancel exit - mirrors FreqtradeBot.handle_cancel_exit() exactly
+    /// Exit order cancel - cancel order and update trade
+    /// Returns true if exit order was cancelled, false otherwise
     async fn handle_cancel_exit(
         &mut self,
         trade: &mut Trade,
@@ -1068,6 +1160,43 @@ impl ZuoyouTrade {
         _order_obj: &Order,
         reason: &str,
     ) -> Result<bool> {
+        // Check if order is already in a non-open state (Freqtrade NON_OPEN_EXCHANGE_STATES check)
+        // Orders with status 'closed', 'expired', 'rejected' should not be cancelled
+        let non_open_states = ["closed", "expired", "rejected"];
+        if non_open_states.contains(&order.status.as_str()) {
+            debug!("Order {} already in state {}, not cancelling", order.id, order.status);
+            return Ok(false);
+        }
+
+        // Check if partially filled - mirrors Freqtrade filled_rem_stake < minstake check
+        let filled = order.filled.unwrap_or(Decimal::ZERO);
+        if filled > Decimal::ZERO {
+            // Calculate remaining stake after partial fill
+            let filled_val = filled * order.price.unwrap_or(trade.open_rate);
+            let filled_rem_stake = trade.stake_amount - (filled_val / trade.leverage);
+            let min_stake = if let Some(ref exchange) = self.exchange {
+                exchange.get_min_pair_stake_amount(
+                    &trade.pair,
+                    trade.open_rate,
+                    self.strategy.as_ref().map(|s| s.stoploss()).unwrap_or(0.0),
+                    trade.leverage,
+                ).await.unwrap_or(Decimal::ZERO)
+            } else {
+                Decimal::ZERO
+            };
+
+            // If remaining stake is too small, don't cancel - would result in unexitable trade
+            if min_stake > Decimal::ZERO && filled_rem_stake < min_stake {
+                warn!(
+                    "Order {} for {} not cancelled, as the filled amount would result in an unexitable trade",
+                    order.id, trade.pair
+                );
+                // Send cancellation notification but don't actually cancel
+                info!("Exit order {} cancellation skipped - would result in unexitable trade", order.id);
+                return Ok(false);
+            }
+        }
+
         // Cancel the order on exchange
         if let Some(ref mut exchange) = self.exchange {
             match exchange.cancel_order(&order.id, Some(&trade.pair)).await {
@@ -1076,6 +1205,13 @@ impl ZuoyouTrade {
 
                     // Increment canceled exit order count
                     trade.canceled_exit_order_count += 1;
+
+                    // Send exit cancellation notification
+                    info!(
+                        "EXIT CANCELLED: {} {} - order: {} - reason: {}",
+                        if trade.is_short { "SHORT" } else { "LONG" },
+                        trade.pair, order.id, reason
+                    );
 
                     Ok(true)
                 }

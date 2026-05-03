@@ -724,7 +724,7 @@ impl OrderExecutor {
         }
     }
 
-    /// Handle cancel entry - handle canceled entry orders
+    /// Handle cancel entry - mirrors FreqtradeBot.handle_cancel_enter() exactly
     async fn handle_cancel_enter(
         &self,
         trade: &mut Trade,
@@ -736,6 +736,25 @@ impl OrderExecutor {
 
         let filled = order.filled.unwrap_or(Decimal::ZERO);
         if filled > Decimal::ZERO {
+            // Check if filled amount would result in an unexitable trade
+            // mirrors Freqtrade: filled_stake < minstake check
+            let filled_stake = filled * order.price.unwrap_or(trade.open_rate);
+            let min_stake = self.exchange.get_min_pair_stake_amount(
+                &trade.pair,
+                trade.open_rate,
+                self.strategy.stoploss(),
+                trade.leverage,
+            ).await.unwrap_or(Decimal::ZERO);
+
+            if min_stake > Decimal::ZERO && filled_stake < min_stake {
+                warn!(
+                    "Order {} for {} not cancelled, as the filled amount would result in an unexitable trade",
+                    order_id, trade.pair
+                );
+                // Don't cancel - keep order open
+                return;
+            }
+
             // Partially filled - keep the trade
             info!("Entry partially filled: {} - keeping trade", filled);
             trade.amount = Some(filled);
@@ -897,7 +916,7 @@ impl OrderExecutor {
         }
     }
 
-    /// Execute trade exit - mirrors FreqtradeBot.execute_trade_exit()
+    /// Execute trade exit - mirrors FreqtradeBot.execute_trade_exit() exactly
     pub async fn execute_trade_exit(&self, params: &ExitParams) -> Result<bool> {
         let mut trade = params.trade.clone();
         let current_time = Utc::now();
@@ -911,54 +930,82 @@ impl OrderExecutor {
             return Ok(false);
         }
 
-        // Step 2: Get exit rate
-        let exit_limit = if let Some(limit) = params.limit {
+        // Step 2: Set funding fees (futures only) - mirrors Freqtrade trade.set_funding_fees()
+        if self.config.trading_mode == crate::enums::TradingMode::FUTURES {
+            let funding_fees = self.exchange.get_funding_fees(
+                &trade.pair,
+                trade.amount.unwrap_or(Decimal::ZERO),
+                trade.is_short,
+                trade.date_last_filled_utc(&[]).unwrap_or(Utc::now()),
+            ).await.unwrap_or(Decimal::ZERO);
+            trade.funding_fees = Some(funding_fees);
+        }
+
+        // Step 3: Get exit rate with custom_exit_price support
+        let proposed_limit = if let Some(limit) = params.limit {
             limit
         } else {
-            // Fetch current market price
             let ticker = self.exchange.fetch_ticker(&trade.pair).await?;
             ticker.last.unwrap_or(trade.open_rate)
         };
 
-        if exit_limit <= Decimal::ZERO {
+        if proposed_limit <= Decimal::ZERO {
             warn!("Invalid exit price for trade {}", trade.id);
             return Ok(false);
         }
 
-        // Step 3: Calculate exit amount (support partial exit)
-        let exit_amount = if let Some(sub_trade_amt) = params.sub_trade_amt {
-            // Partial exit - use specified amount
-            if sub_trade_amt <= Decimal::ZERO || sub_trade_amt > trade.amount.unwrap_or(Decimal::ZERO) {
-                warn!("Invalid sub_trade_amt: {}", sub_trade_amt);
+        // Step 4: Apply custom_exit_price (Freqtrade strategy.custom_exit_price)
+        let current_profit = trade.calc_profit_ratio(proposed_limit);
+        let custom_exit_price = self.strategy.custom_exit_price(
+            &trade.pair,
+            &trade,
+            current_time,
+            proposed_limit,
+            current_profit,
+            Some(&params.exit_reason),
+        );
+
+        // Step 5: Apply get_valid_price clamping (2% deviation)
+        let exit_limit = self.get_valid_price(custom_exit_price, proposed_limit);
+
+        // Step 6: Cancel stoploss on exchange first - mirrors Freqtrade cancel_stoploss_on_exchange()
+        self.cancel_stoploss_on_exchange(&mut trade).await;
+
+        // Step 7: Get safe exit amount - mirrors Freqtrade _safe_exit_amount()
+        let raw_amount = params.sub_trade_amt.unwrap_or(trade.amount.unwrap_or(Decimal::ZERO));
+        let exit_amount = match self.safe_exit_amount(&trade, &trade.pair, raw_amount).await {
+            Ok(amt) => amt,
+            Err(e) => {
+                warn!("Safe exit amount check failed: {}", e);
                 return Ok(false);
             }
-            sub_trade_amt
-        } else {
-            // Full exit - use entire position
-            trade.amount.unwrap_or(Decimal::ZERO)
         };
 
-        // Step 4: Apply precision
-        let exit_amount = self.calculate_amount_with_precision(
-            exit_amount * exit_limit,
-            exit_limit,
-            &trade.pair,
-        );
-        let exit_price = self.calculate_price_with_precision(exit_limit, &trade.pair);
+        // Step 8: Apply precision
+        let exit_amount_precise = self.calculate_amount_with_precision(exit_amount, exit_limit, &trade.pair);
+        let exit_price_precise = self.calculate_price_with_precision(exit_limit, &trade.pair);
 
-        // Step 5: Get order type
+        // Step 9: Get order type
+        let exit_type = match params.exit_reason.as_str() {
+            "stop_loss" | "trailing_stop_loss" | "liquidation" => "stoploss",
+            _ => "exit",
+        };
         let order_type = params.ordertype.clone()
-            .unwrap_or_else(|| self.strategy.order_types_exit());
+            .unwrap_or_else(|| "limit".to_string());
         let time_in_force = self.strategy.order_time_in_force_exit();
 
-        // Step 6: Confirm trade exit
-        let side = if trade.is_short { "buy" } else { "sell" };
+        // Step 10: Check for similar open orders
+        if self.handle_similar_open_order(&trade, exit_price_precise, exit_amount_precise, if trade.is_short { "buy" } else { "sell" }).await {
+            return Ok(false);
+        }
+
+        // Step 11: Confirm trade exit
         if !self.strategy.confirm_trade_exit(
             &trade.pair,
             &trade,
             &order_type,
-            exit_amount,
-            exit_price,
+            exit_amount_precise,
+            exit_price_precise,
             &time_in_force,
             &params.exit_reason,
             current_time,
@@ -967,15 +1014,20 @@ impl OrderExecutor {
             return Ok(false);
         }
 
-        // Step 7: Create exit order
-        let order_params: HashMap<String, serde_json::Value> = HashMap::new();
+        // Step 12: Build order params with reduceOnly for futures
+        let mut order_params: HashMap<String, serde_json::Value> = HashMap::new();
+        if self.config.trading_mode == crate::enums::TradingMode::FUTURES {
+            order_params.insert("reduceOnly".to_string(), serde_json::Value::Bool(true));
+        }
 
+        // Step 13: Create exit order
+        let side = if trade.is_short { "buy" } else { "sell" };
         let order = self.exchange.create_order(
             &trade.pair,
             &order_type,
             side,
-            exit_amount,
-            Some(exit_price),
+            exit_amount_precise,
+            Some(exit_price_precise),
             Some(order_params),
             Some(trade.leverage),
             false,
@@ -986,11 +1038,12 @@ impl OrderExecutor {
 
         info!("Exit order {} created for {} - status: {}", order_id, trade.pair, order_status);
 
-        // Step 8: Update trade
-        trade.close_rate_requested = Some(exit_price);
+        // Step 14: Update trade with order info
+        trade.close_rate_requested = Some(exit_price_precise);
         trade.closing_order_id = Some(order_id.clone());
+        trade.exit_reason = Some(params.exit_reason.clone());
 
-        // Step 9: Handle order status
+        // Step 15: Handle order status
         match order_status.as_str() {
             "expired" | "rejected" => {
                 warn!("Exit order {} expired or rejected", order_id);
@@ -998,36 +1051,15 @@ impl OrderExecutor {
                 return Ok(false);
             }
             "closed" | "filled" => {
-                info!("Exit order {} filled", order_id);
-                // Update trade state
-                trade.close_rate = Some(exit_price);
-                trade.close_timestamp = Some(current_time);
-                trade.is_open = false;
-                trade.exit_reason = Some(params.exit_reason.clone());
-
-                if let Some(filled_amount) = order.filled {
-                    trade.amount = Some(filled_amount);
-                }
-
-                // For partial exit, keep trade open with reduced amount
-                if let Some(sub_trade_amt) = params.sub_trade_amt {
-                    let remaining = trade.amount.unwrap_or(Decimal::ZERO) - sub_trade_amt;
-                    if remaining > Decimal::ZERO {
-                        trade.is_open = true;
-                        trade.amount = Some(remaining);
-                        trade.closing_order_id = None;
-                        info!("Partial exit - remaining amount: {}", remaining);
-                    }
-                }
+                // Immediately update trade state for filled orders
+                let _ = self.update_trade_state(&mut trade, &order_id, &order, current_time).await;
             }
             _ => {
                 info!("Exit order {} still open", order_id);
-                trade.close_rate_requested = Some(exit_price);
-                trade.closing_order_id = Some(order_id);
             }
         }
 
-        // Step 10: Send notification
+        // Step 16: Send notification
         self.notify_exit(&trade, &order, &order_type, params.sub_trade_amt.is_some()).await;
 
         Ok(true)
