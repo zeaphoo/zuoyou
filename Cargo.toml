@@ -54,3 +54,9 @@ indexmap = "2"
 fnv = "1"
 smallvec = "1"
 chrono = { version = "0.4", features = ["serde"] }
+
+# Patch ccxt-rust to use local version with futures data support
+[patch.crates-io]
+ccxt-rust = { path = "ccxt-rust" }
+ccxt-core = { path = "ccxt-rust/ccxt-core" }
+ccxt-exchanges = { path = "ccxt-rust/ccxt-exchanges" }

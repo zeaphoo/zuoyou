@@ -6,7 +6,7 @@ use super::{Bybit, BybitAuth, error, parser};
 use ccxt_core::{
     Error, ParseError, Result,
     types::{
-        Amount, Balance, Market, OHLCV, OhlcvRequest, Order, OrderBook, OrderRequest, OrderSide,
+        Amount, Balance, FundingRateHistory, Market, MarketType, OHLCV, OhlcvRequest, Order, OrderBook, OrderRequest, OrderSide,
         OrderType, Price, Ticker, TimeInForce, Trade,
     },
 };
@@ -1257,6 +1257,49 @@ impl Bybit {
         }
 
         Ok(orders)
+    }
+
+    /// Fetch funding rate history for a symbol (Bybit public endpoint).
+    pub async fn fetch_funding_rate_history(
+        &self,
+        symbol: &str,
+        since: Option<i64>,
+        limit: Option<u32>,
+    ) -> Result<Vec<ccxt_core::types::FundingRateHistory>> {
+        self.load_markets(false).await?;
+        let market = self.base().market(symbol).await?;
+
+        if market.market_type != MarketType::Swap && market.market_type != MarketType::Futures {
+            return Err(Error::invalid_request(
+                "fetch_funding_rate_history() supports futures and swap markets only".to_string(),
+            ));
+        }
+
+        let category = if market.linear.unwrap_or(true) { "linear" } else { "inverse" };
+        let path = Self::build_api_path("/market/funding/history");
+
+        let mut params = HashMap::new();
+        params.insert("category".to_string(), category.to_string());
+        params.insert("symbol".to_string(), market.id.clone());
+        if let Some(s) = since { params.insert("startTime".to_string(), s.to_string()); }
+        if let Some(l) = limit { params.insert("limit".to_string(), l.to_string()); }
+
+        let data = self.public_request("GET", &path, Some(&params)).await?;
+        let list = data.get("result").and_then(|r| r.get("list")).ok_or_else(|| {
+            Error::from(ParseError::missing_field("result.list"))
+        })?;
+        let history_array = list.as_array().ok_or_else(|| {
+            Error::from(ParseError::invalid_format("list", "Expected array"))
+        })?;
+
+        let mut history = Vec::new();
+        for item in history_array {
+            match parser::parse_funding_rate_history(item, symbol) {
+                Ok(record) => history.push(record),
+                Err(e) => warn!(error = %e, symbol = %symbol, "Failed to parse Bybit funding rate"),
+            }
+        }
+        Ok(history)
     }
 }
 

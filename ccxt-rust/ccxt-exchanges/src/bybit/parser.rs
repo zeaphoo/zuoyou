@@ -7,13 +7,13 @@ use ccxt_core::{
     error::{Error, ParseError},
     parser_utils::{parse_decimal, parse_timestamp, value_to_hashmap},
     types::{
-        Balance, BalanceEntry, Market, MarketLimits, MarketPrecision, MarketType, MinMax, OHLCV,
+        Balance, BalanceEntry, FundingRateHistory, Market, MarketLimits, MarketPrecision, MarketType, MinMax, OHLCV,
         Order, OrderBook, OrderBookEntry, OrderSide, OrderStatus, OrderType, Ticker, Trade,
         financial::{Amount, Cost, Price},
     },
 };
 use rust_decimal::Decimal;
-use rust_decimal::prelude::{FromPrimitive, FromStr};
+use rust_decimal::prelude::{FromPrimitive, FromStr, ToPrimitive};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -726,6 +726,39 @@ fn parse_balance_entry(data: &Value, balances: &mut HashMap<String, BalanceEntry
             );
         }
     }
+}
+
+// ============================================================================
+// Funding Rate Parser Functions
+// ============================================================================
+
+/// Parse funding rate history from Bybit API response.
+///
+/// Bybit returns: { "index": "...", "symbol": "...", "fundingRate": "...", "timestamp": "..." }
+///
+/// # Arguments
+///
+/// * `data` - Bybit funding rate history JSON object
+/// * `symbol` - Normalized CCXT symbol (e.g., "BTC/USDT:USDT")
+///
+/// # Returns
+///
+/// Returns a [`FundingRateHistory`] structure.
+pub fn parse_funding_rate_history(data: &Value, symbol: &str) -> Result<FundingRateHistory> {
+    let timestamp = parse_timestamp(data, "startTime")
+        .or_else(|| parse_timestamp(data, "ts"))
+        .ok_or_else(|| Error::from(ParseError::missing_field("startTime")))?;
+
+    let funding_rate = parse_decimal(data, "fundingRate")
+        .ok_or_else(|| Error::from(ParseError::missing_field("fundingRate")))?;
+
+    Ok(FundingRateHistory {
+        info: data.clone(),
+        symbol: symbol.to_string(),
+        funding_rate: Some(funding_rate.to_f64().unwrap_or(0.0)),
+        timestamp: Some(timestamp),
+        datetime: Some(timestamp_to_datetime(timestamp).unwrap_or_default()),
+    })
 }
 
 // ============================================================================

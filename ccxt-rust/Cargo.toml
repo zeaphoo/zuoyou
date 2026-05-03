@@ -10,13 +10,8 @@ repository = "https://github.com/Praying/ccxt-rust"
 keywords = ["cryptocurrency", "exchange", "trading", "api", "bitcoin"]
 categories = ["api-bindings", "finance"]
 
-[workspace]
-members = [
-    ".",
-    "ccxt-core",
-    "ccxt-exchanges",
-]
-resolver = "2"
+# ccxt-rust is now part of the zuoyou workspace
+# [workspace] section removed - see zuoyou/Cargo.toml
 
 [workspace.dependencies]
 # Async runtime

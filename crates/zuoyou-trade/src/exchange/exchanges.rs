@@ -13,7 +13,6 @@ use tracing::{info, debug};
 // Binance Exchange
 // =========================================================================
 
-/// Binance-specific exchange implementation
 pub struct BinanceExchange {
     base: CcxtAdapter,
     config: ExchangeConfig,
@@ -26,7 +25,6 @@ impl BinanceExchange {
         Ok(Self { base, config })
     }
 
-    /// Get Binance-specific order types
     pub fn get_order_types(&self) -> Vec<String> {
         vec![
             "limit".to_string(),
@@ -38,7 +36,6 @@ impl BinanceExchange {
         ]
     }
 
-    /// Get Binance-specific timeframes
     pub fn get_timeframes(&self) -> Vec<String> {
         vec![
             "1m".to_string(), "3m".to_string(), "5m".to_string(), "15m".to_string(),
@@ -48,12 +45,10 @@ impl BinanceExchange {
         ]
     }
 
-    /// Check if a pair is valid on Binance
     pub fn is_valid_pair(&self, pair: &str) -> bool {
         pair.contains('/') && pair.split('/').count() == 2
     }
 
-    /// Get minimum order sizes for Binance
     pub fn get_min_order_sizes(&self, market: &Market) -> Option<(Decimal, Decimal)> {
         if let (Some(amount_limits), Some(cost_limits)) =
             (&market.limits.amount, &market.limits.cost)
@@ -66,7 +61,6 @@ impl BinanceExchange {
         }
     }
 
-    /// Get Binance API rate limits
     pub fn get_rate_limits(&self) -> BinanceRateLimits {
         BinanceRateLimits {
             requests_per_second: 10,
@@ -83,28 +77,22 @@ impl BinanceExchange {
         &mut self.base
     }
 
-    // -----------------------------------------------------------------------
-    // Futures: Funding Rate History (ccxt-rust Funding trait)
-    // -----------------------------------------------------------------------
-
-    /// Fetch funding rate history for a futures symbol.
-    ///
-    /// Bypasses the generic `CcxtAdapter` and directly uses ccxt-rust's
-    /// `Funding` trait, which is not exposed through the main `Exchange`
-    /// trait object.
+    /// Fetch funding rate history via concrete Binance type.
+    /// The generic CcxtAdapter trait object cannot access this method.
     pub async fn fetch_funding_rate_history(
         &self,
         symbol: &str,
         since: Option<i64>,
         limit: Option<usize>,
     ) -> Result<Vec<FundingRateHistory>> {
-        use ccxt_rust::traits::funding::Funding;
+        use ccxt_rust::traits::Margin;
 
+        // Create a fresh Binance instance for the Funding/Margin trait call
         let binance = Self::create_binance(&self.config)?;
         let ccxt_limit = limit.map(|l| l as u32);
 
         let history = binance
-            .fetch_funding_rate_history(symbol, since, ccxt_limit)
+            .fetch_funding_rate_history(symbol, since, ccxt_limit, None)
             .await
             .map_err(|e| {
                 ZuoyouError::Exchange(format!("Binance fetch_funding_rate_history: {}", e))
@@ -117,8 +105,8 @@ impl BinanceExchange {
                 let timestamp = item.timestamp?;
                 let datetime = item
                     .datetime
-                    .clone()
-                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+                    .as_ref()
+                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
                     .map(|dt| dt.with_timezone(&chrono::Utc))
                     .unwrap_or_else(|| chrono::Utc::now());
 
@@ -149,7 +137,6 @@ impl BinanceExchange {
     }
 }
 
-/// Binance API rate limits
 #[derive(Debug, Clone)]
 pub struct BinanceRateLimits {
     pub requests_per_second: u32,
@@ -161,7 +148,6 @@ pub struct BinanceRateLimits {
 // Bybit Exchange
 // =========================================================================
 
-/// Bybit-specific exchange implementation
 pub struct BybitExchange {
     base: CcxtAdapter,
     config: ExchangeConfig,
@@ -232,18 +218,14 @@ impl BybitExchange {
         &mut self.base
     }
 
-    // -----------------------------------------------------------------------
-    // Futures: Funding Rate History
-    // -----------------------------------------------------------------------
-
+    /// Fetch funding rate history via concrete Bybit type.
     pub async fn fetch_funding_rate_history(
         &self,
         symbol: &str,
         since: Option<i64>,
         limit: Option<usize>,
     ) -> Result<Vec<FundingRateHistory>> {
-        use ccxt_rust::traits::funding::Funding;
-
+        // Bybit has fetch_funding_rate_history as an inherent method
         let bybit = Self::create_bybit(&self.config)?;
         let ccxt_limit = limit.map(|l| l as u32);
 
@@ -261,14 +243,15 @@ impl BybitExchange {
                 let timestamp = item.timestamp?;
                 let datetime = item
                     .datetime
-                    .clone()
-                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+                    .as_ref()
+                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
                     .map(|dt| dt.with_timezone(&chrono::Utc))
                     .unwrap_or_else(|| chrono::Utc::now());
 
                 Some(FundingRateHistory {
                     symbol: item.symbol,
-                    funding_rate,
+                    funding_rate: rust_decimal::Decimal::from_f64_retain(funding_rate)
+                        .unwrap_or(rust_decimal::Decimal::ZERO),
                     timestamp,
                     datetime,
                 })
@@ -316,7 +299,6 @@ pub struct BybitRateLimits {
 // OKX Exchange
 // =========================================================================
 
-/// OKX-specific exchange implementation
 pub struct OKXExchange {
     base: CcxtAdapter,
     config: ExchangeConfig,
@@ -381,17 +363,14 @@ impl OKXExchange {
         &mut self.base
     }
 
-    // -----------------------------------------------------------------------
-    // Futures: Funding Rate History
-    // -----------------------------------------------------------------------
-
+    /// Fetch funding rate history via concrete OKX type.
     pub async fn fetch_funding_rate_history(
         &self,
         symbol: &str,
         since: Option<i64>,
         limit: Option<usize>,
     ) -> Result<Vec<FundingRateHistory>> {
-        use ccxt_rust::traits::funding::Funding;
+        use ccxt_rust::traits::Margin;
 
         let okx = Self::create_okx(&self.config)?;
         let ccxt_limit = limit.map(|l| l as u32);
@@ -410,14 +389,15 @@ impl OKXExchange {
                 let timestamp = item.timestamp?;
                 let datetime = item
                     .datetime
-                    .clone()
-                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+                    .as_ref()
+                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
                     .map(|dt| dt.with_timezone(&chrono::Utc))
                     .unwrap_or_else(|| chrono::Utc::now());
 
                 Some(FundingRateHistory {
                     symbol: item.symbol,
-                    funding_rate,
+                    funding_rate: rust_decimal::Decimal::from_f64_retain(funding_rate)
+                        .unwrap_or(rust_decimal::Decimal::ZERO),
                     timestamp,
                     datetime,
                 })
@@ -428,7 +408,6 @@ impl OKXExchange {
     fn create_okx(config: &ExchangeConfig) -> Result<ccxt_rust::Okx> {
         let api_key = config.key.as_deref().unwrap_or("");
         let secret = config.secret.as_deref().unwrap_or("");
-        let password = config.password.as_deref().unwrap_or("");
         let sandbox = config.sandbox;
 
         let mut b = ccxt_rust::Okx::builder().sandbox(sandbox);
@@ -437,9 +416,6 @@ impl OKXExchange {
         }
         if !secret.is_empty() {
             b = b.secret(secret);
-        }
-        if !password.is_empty() {
-            b = b.password(password);
         }
         b.build()
             .map_err(|e| ZuoyouError::Exchange(format!("Failed to create OKX: {}", e)))

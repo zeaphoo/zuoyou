@@ -97,6 +97,7 @@ impl DataDownloader {
         info!("  Format:      {}", dl_cfg.data_format);
         info!("  Erase:       {}", dl_cfg.erase);
         info!("  Prepend:     {}", dl_cfg.prepend);
+        info!("  Candle types: {:?}", dl_cfg.candle_types);
 
         if dl_cfg.pairs.is_empty() {
             return Err(ZuoyouError::Configuration(
@@ -106,18 +107,30 @@ impl DataDownloader {
 
         fs::create_dir_all(&self.datadir)?;
 
-        // Build download tasks
-        let mut tasks: Vec<(String, String)> = Vec::new();
-        for pair in &dl_cfg.pairs {
-            for tf in &dl_cfg.timeframes {
-                tasks.push((pair.clone(), tf.clone()));
+        let mut total_downloaded = 0;
+
+        // Download OHLCV data (spot/futures candles)
+        let has_ohlcv_types = dl_cfg.candle_types.iter().any(|ct| {
+            matches!(ct.to_lowercase().as_str(), "spot" | "futures" | "mark" | "index" | "premium")
+        });
+
+        if has_ohlcv_types {
+            let mut tasks: Vec<(String, String)> = Vec::new();
+            for pair in &dl_cfg.pairs {
+                for tf in &dl_cfg.timeframes {
+                    tasks.push((pair.clone(), tf.clone()));
+                }
             }
+            let concurrency = dl_cfg.max_concurrent_downloads.unwrap_or(5);
+            total_downloaded += self.download_parallel(&tasks, dl_cfg, concurrency).await?;
         }
 
-        let concurrency = dl_cfg.max_concurrent_downloads.unwrap_or(5);
-        let total_candles = self.download_parallel(&tasks, dl_cfg, concurrency).await?;
+        // Download funding rate history
+        if dl_cfg.candle_types.iter().any(|ct| ct.to_lowercase() == "funding") {
+            total_downloaded += self.download_funding_rates(dl_cfg).await?;
+        }
 
-        info!("Download complete! Total candles downloaded: {}", total_candles);
+        info!("Download complete! Total records downloaded: {}", total_downloaded);
         Ok(())
     }
 
@@ -201,6 +214,119 @@ impl DataDownloader {
         }
 
         Ok(())
+    }
+
+    // =========================================================================
+    // Funding rate download
+    // =========================================================================
+
+    /// Download funding rate history for specified pairs.
+    /// Mirrors Freqtrade's funding rate download functionality.
+    pub async fn download_funding_rates(&self, dl_cfg: &DownloadConfig) -> Result<usize> {
+        use crate::exchange::exchanges::{BinanceExchange, BybitExchange, OKXExchange, ExchangeFactory};
+        use crate::exchange::interface::FundingRateHistory;
+
+        info!("Downloading funding rate history...");
+
+        let (since_ms, until_ms) = Self::parse_timerange_opt(&dl_cfg.timerange)?;
+
+        let funding_dir = self.datadir.join("funding_rates");
+        fs::create_dir_all(&funding_dir)?;
+
+        let mut total_count = 0;
+        let exchange_name = &dl_cfg.exchange;
+
+        for pair in &dl_cfg.pairs {
+            info!("  Downloading funding rates for {}...", pair);
+
+            // Create exchange-specific instance based on exchange name
+            let history: Vec<FundingRateHistory> = match exchange_name.to_lowercase().as_str() {
+                "binance" => {
+                    let config = self.config.exchange.clone();
+                    let ex = BinanceExchange::new(config)?;
+                    ex.fetch_funding_rate_history(pair, since_ms, None)
+                        .await?
+                }
+                "bybit" => {
+                    let config = self.config.exchange.clone();
+                    let ex = BybitExchange::new(config)?;
+                    ex.fetch_funding_rate_history(pair, since_ms, None)
+                        .await?
+                }
+                "okx" | "okex" => {
+                    let config = self.config.exchange.clone();
+                    let ex = OKXExchange::new(config)?;
+                    ex.fetch_funding_rate_history(pair, since_ms, None)
+                        .await?
+                }
+                other => {
+                    warn!("Funding rate download not supported for exchange: {}", other);
+                    continue;
+                }
+            };
+
+            if history.is_empty() {
+                info!("    No funding rate data for {}", pair);
+                continue;
+            }
+
+            // Filter by timerange if specified
+            let filtered: Vec<_> = history.into_iter()
+                .filter(|h| {
+                    let ts = h.timestamp;
+                    if let Some(since) = since_ms {
+                        if ts < since { return false; }
+                    }
+                    if let Some(until) = until_ms {
+                        if ts > until { return false; }
+                    }
+                    true
+                })
+                .collect();
+
+            // Save to JSON file
+            let filename = format!("{}-funding.json", pair.replace('/', "_"));
+            let filepath = funding_dir.join(&filename);
+
+            // Handle prepend/erase modes
+            let to_save = if dl_cfg.prepend && filepath.exists() {
+                let mut existing = self.load_funding_rates_from_file(&filepath)?;
+                let new_count = filtered.len();
+                existing.extend(filtered);
+                existing.sort_by_key(|h| h.timestamp);
+                existing.dedup_by(|a, b| a.timestamp == b.timestamp);
+                info!("    Merged {} new + {} existing = {} total", new_count, existing.len() - new_count, existing.len());
+                existing
+            } else if dl_cfg.erase {
+                filtered
+            } else {
+                let existing = self.load_funding_rates_from_file(&filepath).unwrap_or_default();
+                let new_count = filtered.len();
+                let existing_count = existing.len();
+                let mut merged = existing;
+                merged.extend(filtered);
+                merged.sort_by_key(|h| h.timestamp);
+                merged.dedup_by(|a, b| a.timestamp == b.timestamp);
+                info!("    Merged {} new + {} existing = {} total", new_count, existing_count, merged.len());
+                merged
+            };
+
+            let json = serde_json::to_string_pretty(&to_save)?;
+            fs::write(&filepath, json)?;
+            let saved = to_save.len();
+            info!("    Saved {} funding rates to {:?}", saved, filepath);
+            total_count += saved;
+        }
+
+        info!("Funding rate download complete: {} total records", total_count);
+        Ok(total_count)
+    }
+
+    /// Load funding rates from a JSON file.
+    fn load_funding_rates_from_file(&self, filepath: &PathBuf) -> Result<Vec<crate::exchange::interface::FundingRateHistory>> {
+        let content = fs::read_to_string(filepath)?;
+        let rates: Vec<crate::exchange::interface::FundingRateHistory> = serde_json::from_str(&content)?;
+        Ok(rates)
     }
 
     // =========================================================================

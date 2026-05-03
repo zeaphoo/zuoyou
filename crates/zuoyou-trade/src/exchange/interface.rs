@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use rust_decimal::Decimal;
+use serde::{Serialize, Deserialize};
 use std::collections::HashMap;
 use crate::exchange::types::*;
 use crate::exchange::features::{ExchangeFeatures, ExchangeValidator};
@@ -193,7 +194,7 @@ pub struct LeverageTierInfo {
 }
 
 /// Funding rate history entry
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FundingRateHistory {
     pub symbol: String,
     pub funding_rate: Decimal,

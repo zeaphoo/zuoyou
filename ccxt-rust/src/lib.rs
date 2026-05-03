@@ -61,6 +61,9 @@ pub use ccxt_core::{
     types::*,
 };
 
+// Re-export sub-traits (Margin for funding rate history, Funding for deposits/withdrawals)
+pub use ccxt_core::traits;
+
 // Re-export exchange implementations
 pub use ccxt_core::Exchange;
 pub use ccxt_exchanges::prelude::*;
