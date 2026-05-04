@@ -45,9 +45,6 @@ async fn main() -> Result<()> {
         Commands::ShowConfig(args) => {
             run_show_config(args, &config_paths).await?;
         }
-        Commands::NewStrategy(args) => {
-            run_new_strategy(args, userdir).await?;
-        }
         Commands::DownloadData(args) => {
             run_download_data(args, config_path).await?;
         }
@@ -111,26 +108,11 @@ async fn main() -> Result<()> {
         Commands::ListHyperoptLoss(args) => {
             run_list_hyperopt_loss(args).await?;
         }
-        Commands::ListFreqaimodels(args) => {
-            run_list_freqaimodels(args).await?;
-        }
         Commands::ShowTrades(args) => {
             run_show_trades(args).await?;
         }
         Commands::TestPairlist(args) => {
             run_test_pairlist(args, config_path).await?;
-        }
-        Commands::ConvertDb(args) => {
-            run_convert_db(args).await?;
-        }
-        Commands::InstallUi(args) => {
-            run_install_ui(args).await?;
-        }
-        Commands::StrategyUpdater(args) => {
-            run_strategy_updater(args).await?;
-        }
-        Commands::Webserver(args) => {
-            run_webserver(args, config_path).await?;
         }
     }
 

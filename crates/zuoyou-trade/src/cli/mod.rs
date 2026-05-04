@@ -55,9 +55,6 @@ pub enum Commands {
     /// Show resolved config
     ShowConfig(ShowConfigArgs),
 
-    /// Create new strategy
-    NewStrategy(NewStrategyArgs),
-
     /// Download backtesting data
     DownloadData(DownloadDataArgs),
 
@@ -121,26 +118,11 @@ pub enum Commands {
     /// Print available hyperopt loss functions
     ListHyperoptLoss(ListHyperoptLossArgs),
 
-    /// Print available freqAI models
-    ListFreqaimodels(ListFreqaimodelsArgs),
-
     /// Show trades
     ShowTrades(ShowTradesArgs),
 
     /// Test your pairlist configuration
     TestPairlist(TestPairlistArgs),
-
-    /// Migrate database to different system
-    ConvertDb(ConvertDbArgs),
-
-    /// Install FreqUI
-    InstallUi(InstallUiArgs),
-
-    /// Updates outdated strategy files to the current version
-    StrategyUpdater(StrategyUpdaterArgs),
-
-    /// Webserver module
-    Webserver(WebserverArgs),
 }
 
 // Trade command arguments
@@ -203,21 +185,10 @@ pub struct ShowConfigArgs {
     pub show_sensitive: bool,
 }
 
-// New-strategy command arguments
-#[derive(Parser, Debug)]
-pub struct NewStrategyArgs {
-    /// Strategy class name
-    #[arg(short, long, value_name = "NAME")]
-    pub strategy: Option<String>,
-
-    /// Specify additional strategy lookup path
-    #[arg(long, value_name = "PATH")]
-    pub strategy_path: Option<PathBuf>,
-
-    /// Template to use
-    #[arg(short, long, value_name = "NAME")]
-    pub template: Option<String>,
-}
+// New-strategy command is intentionally not supported.
+// zuoyou-trade strategies are written in Rust and compiled into the binary,
+// so there's no equivalent of Freqtrade's Python template generation.
+// Use `list-strategies` to see strategies compiled into the current binary.
 
 // Download-data command arguments
 #[derive(Parser, Debug)]
@@ -1018,17 +989,9 @@ pub struct ListPairsArgs {
 // List-strategies command arguments
 #[derive(Parser, Debug)]
 pub struct ListStrategiesArgs {
-    /// Strategy path
-    #[arg(long, value_name = "PATH")]
-    pub strategy_path: Option<PathBuf>,
-
     /// One column
     #[arg(short = '1', long)]
     pub one_column: bool,
-
-    /// Recursive strategy search
-    #[arg(long)]
-    pub recursive_strategy_search: bool,
 }
 
 // List-timeframes command arguments
@@ -1053,18 +1016,6 @@ pub struct ListHyperoptLossArgs {
     /// Hyperopt path
     #[arg(long, value_name = "PATH")]
     pub hyperopt_path: Option<PathBuf>,
-
-    /// One column
-    #[arg(short = '1', long)]
-    pub one_column: bool,
-}
-
-// List-freqaimodels command arguments
-#[derive(Parser, Debug)]
-pub struct ListFreqaimodelsArgs {
-    /// FreqAI model path
-    #[arg(long, value_name = "PATH")]
-    pub freqaimodel_path: Option<PathBuf>,
 
     /// One column
     #[arg(short = '1', long)]
@@ -1107,58 +1058,4 @@ pub struct TestPairlistArgs {
     pub exchange: Option<String>,
 }
 
-// Convert-db command arguments
-#[derive(Parser, Debug)]
-pub struct ConvertDbArgs {
-    /// Database URL
-    #[arg(long, value_name = "PATH")]
-    pub db_url: Option<String>,
 
-    /// Source database URL
-    #[arg(long, value_name = "PATH")]
-    pub db_url_from: Option<String>,
-}
-
-// Install-ui command arguments
-#[derive(Parser, Debug)]
-pub struct InstallUiArgs {
-    /// Erase UI only
-    #[arg(long)]
-    pub erase_ui_only: bool,
-
-    /// UI prerelease
-    #[arg(long)]
-    pub ui_prerelease: bool,
-
-    /// UI version
-    #[arg(long, value_name = "VERSION")]
-    pub ui_version: Option<String>,
-}
-
-// Strategy-updater command arguments
-#[derive(Parser, Debug)]
-pub struct StrategyUpdaterArgs {
-    /// Strategy list
-    #[arg(long, value_name = "NAME")]
-    pub strategy_list: Vec<String>,
-
-    /// Strategy path
-    #[arg(long, value_name = "PATH")]
-    pub strategy_path: Option<PathBuf>,
-
-    /// Recursive strategy search
-    #[arg(long)]
-    pub recursive_strategy_search: bool,
-}
-
-// Webserver command arguments
-#[derive(Parser, Debug)]
-pub struct WebserverArgs {
-    /// Host to bind
-    #[arg(long, default_value = "127.0.0.1")]
-    pub host: String,
-
-    /// Port to listen
-    #[arg(long, default_value = "8080")]
-    pub port: u16,
-}
