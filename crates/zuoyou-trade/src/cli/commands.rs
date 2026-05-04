@@ -2,7 +2,7 @@
 /// All CLI commands with full functionality
 
 use crate::cli::*;
-use crate::config::{ConfigBuilder, apply_config_defaults, validate_config_consistency_extended, validate_config_consistency};
+use crate::config::{ConfigBuilder, apply_config_defaults, validate_config_consistency_extended, validate_config_consistency, EnvLoader, sanitize_config_json};
 use crate::errors::Result;
 use tracing::{info, error, warn};
 
@@ -121,31 +121,57 @@ pub async fn run_new_config(_args: NewConfigArgs, output: Option<&std::path::Pat
 }
 
 /// Run show-config command - Full implementation
-pub async fn run_show_config(args: ShowConfigArgs, config_path: Option<&std::path::Path>) -> Result<()> {
-    let mut config = if let Some(path) = config_path {
-        ConfigBuilder::from_file(path)?.build()
+/// Run show-config command
+/// Mirrors Freqtrade's `show-config` subcommand:
+/// --show-sensitive: Show secrets in the output (default: redacted)
+/// -c/--config: Multiple config files are merged in order
+/// --userdir: User data directory for finding default configs
+///
+/// Behavior matches Freqtrade's `setup_utils_configuration`:
+/// 1. Loads and merges all config files
+/// 2. Applies environment variable overrides
+/// 3. Applies default values
+/// 4. Sets dry_run = true (utils mode)
+/// 5. Validates configuration consistency
+/// 6. Redacts sensitive values (unless --show-sensitive)
+/// 7. Outputs the combined configuration as JSON
+pub async fn run_show_config(args: ShowConfigArgs, config_paths: &[&std::path::Path]) -> Result<()> {
+    use crate::config::sanitize_config_json;
+    use crate::config::validate_config_consistency;
+
+    // Step 1: Load and merge all config files (multiple --config support)
+    let mut config = if !config_paths.is_empty() {
+        ConfigBuilder::from_files(config_paths)?.build()
     } else {
         ConfigBuilder::new().build()
     };
 
+    // Step 2: Apply environment variable overrides (Freqtrade merges env vars into config)
+    EnvLoader::load_from_env(&mut config);
+
+    // Step 3: Apply default values for missing configuration sections
     apply_config_defaults(&mut config);
 
-    if !args.show_sensitive {
-        config.exchange.key = Some("***".to_string());
-        config.exchange.secret = Some("***".to_string());
-        config.exchange.password = Some("***".to_string());
+    // Step 4: Set dry_run = true for utils mode (matches Freqtrade's set_dry behavior)
+    config.dry_run = true;
 
-        if let Some(ref mut api) = config.api_server {
-            api.jwt_secret_key = "***".to_string();
-            api.password = "***".to_string();
-        }
-
-        if let Some(ref mut tg) = config.telegram {
-            tg.token = "***".to_string();
-        }
+    // Step 5: Validate configuration consistency
+    if let Err(e) = validate_config_consistency(&config) {
+        warn!("Configuration validation warning: {}", e);
     }
 
-    println!("{}", serde_json::to_string_pretty(&config)?);
+    // Step 6: Serialize to JSON, then sanitize (redact sensitive values)
+    let config_json = serde_json::to_value(&config)?;
+    let sanitized = sanitize_config_json(&config_json, args.show_sensitive);
+
+    // Step 7: Output
+    println!("Your combined configuration is:");
+    println!("{}", serde_json::to_string_pretty(&sanitized)?);
+
+    if !args.show_sensitive {
+        eprintln!("\nNote: Sensitive values have been redacted. Use --show-sensitive to display them.");
+    }
+
     Ok(())
 }
 

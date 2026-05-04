@@ -26,6 +26,7 @@ pub use advanced_config::{
     ConfigDiffResult,
     ConfigChange,
     AdvancedExchangeConfig,
+    sanitize_config_json,
 };
 pub use types_extended::{
     validate_config_consistency as validate_config_consistency_extended,

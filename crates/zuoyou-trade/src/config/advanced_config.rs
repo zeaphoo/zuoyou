@@ -81,6 +81,71 @@ impl ConfigMigration {
     }
 }
 
+/// Sensitive keys to redact (matches Freqtrade's _SENSITIVE_KEYS)
+const SENSITIVE_KEYS: &[&str] = &[
+    "exchange.key",
+    "exchange.api_key",
+    "exchange.apiKey",
+    "exchange.secret",
+    "exchange.password",
+    "exchange.uid",
+    "exchange.account_id",
+    "exchange.accountId",
+    "exchange.wallet_address",
+    "exchange.walletAddress",
+    "exchange.private_key",
+    "exchange.privateKey",
+    "telegram.token",
+    "telegram.chat_id",
+    "discord.webhook_url",
+    "api_server.password",
+    "api_server.jwt_secret_key",
+    "webhook.url",
+];
+
+/// Redact sensitive values in a JSON value (matches Freqtrade's sanitize_config)
+/// If `show_sensitive` is true, returns the config unchanged.
+/// Otherwise, replaces sensitive values with "REDACTED".
+pub fn sanitize_config_json(
+    config: &serde_json::Value,
+    show_sensitive: bool,
+) -> serde_json::Value {
+    if show_sensitive {
+        return config.clone();
+    }
+
+    let mut result = config.clone();
+    for key_path in SENSITIVE_KEYS {
+        redact_nested_key(&mut result, key_path);
+    }
+    result
+}
+
+/// Redact a nested key path (e.g., "exchange.key") in a JSON value
+fn redact_nested_key(value: &mut serde_json::Value, key_path: &str) {
+    let parts: Vec<&str> = key_path.split('.').collect();
+    let mut current = value;
+
+    // Navigate to the parent object
+    for &part in &parts[..parts.len().saturating_sub(1)] {
+        match current {
+            serde_json::Value::Object(map) if map.contains_key(part) => {
+                current = map.get_mut(part).unwrap();
+            }
+            _ => return, // Path doesn't exist
+        }
+    }
+
+    // Redact the final key
+    if let serde_json::Value::Object(map) = current {
+        if let Some(last_key) = parts.last() {
+            if map.contains_key(*last_key) {
+                map.insert(last_key.to_string(), serde_json::json!("REDACTED"));
+            }
+        }
+    }
+}
+
 /// Secrets manager - handles sensitive configuration
 pub struct SecretsManager;
 
@@ -436,5 +501,156 @@ impl AdvancedExchangeConfig {
         info!("HyperLiquid rate limit: 100ms between requests");
         
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_sanitize_config_redacts_exchange_keys() {
+        let config = serde_json::json!({
+            "exchange": {
+                "name": "binance",
+                "key": "my-secret-key",
+                "secret": "my-secret-secret",
+                "password": "my-password",
+            },
+            "strategy": "SampleStrategy",
+            "dry_run": true,
+        });
+
+        let sanitized = sanitize_config_json(&config, false);
+
+        assert_eq!(sanitized["exchange"]["name"], "binance");
+        assert_eq!(sanitized["exchange"]["key"], "REDACTED");
+        assert_eq!(sanitized["exchange"]["secret"], "REDACTED");
+        assert_eq!(sanitized["exchange"]["password"], "REDACTED");
+        assert_eq!(sanitized["strategy"], "SampleStrategy");
+    }
+
+    #[test]
+    fn test_sanitize_config_redacts_api_server() {
+        let config = serde_json::json!({
+            "api_server": {
+                "listen_ip_address": "0.0.0.0",
+                "listen_port": 8080,
+                "password": "admin123",
+                "jwt_secret_key": "super-secret-jwt",
+            },
+        });
+
+        let sanitized = sanitize_config_json(&config, false);
+
+        assert_eq!(sanitized["api_server"]["listen_port"], 8080);
+        assert_eq!(sanitized["api_server"]["password"], "REDACTED");
+        assert_eq!(sanitized["api_server"]["jwt_secret_key"], "REDACTED");
+    }
+
+    #[test]
+    fn test_sanitize_config_redacts_telegram() {
+        let config = serde_json::json!({
+            "telegram": {
+                "enabled": true,
+                "token": "123456:ABC-DEF",
+                "chat_id": "987654321",
+            },
+        });
+
+        let sanitized = sanitize_config_json(&config, false);
+
+        assert_eq!(sanitized["telegram"]["token"], "REDACTED");
+        assert_eq!(sanitized["telegram"]["chat_id"], "REDACTED");
+        assert_eq!(sanitized["telegram"]["enabled"], true);
+    }
+
+    #[test]
+    fn test_sanitize_config_shows_sensitive_when_flag_set() {
+        let config = serde_json::json!({
+            "exchange": {
+                "key": "my-secret-key",
+                "secret": "my-secret-secret",
+            },
+        });
+
+        let sanitized = sanitize_config_json(&config, true);
+
+        assert_eq!(sanitized["exchange"]["key"], "my-secret-key");
+        assert_eq!(sanitized["exchange"]["secret"], "my-secret-secret");
+    }
+
+    #[test]
+    fn test_sanitize_config_handles_missing_keys() {
+        let config = serde_json::json!({
+            "exchange": {
+                "name": "binance",
+            },
+        });
+
+        // Should not panic even though key/secret are missing
+        let sanitized = sanitize_config_json(&config, false);
+
+        assert_eq!(sanitized["exchange"]["name"], "binance");
+        assert!(!sanitized["exchange"].as_object().unwrap().contains_key("key"));
+    }
+
+    #[test]
+    fn test_sanitize_config_redacts_all_sensitive_keys() {
+        let config = serde_json::json!({
+            "exchange": {
+                "name": "binance",
+                "key": "k1",
+                "api_key": "k2",
+                "apiKey": "k3",
+                "secret": "s1",
+                "password": "p1",
+                "uid": "u1",
+                "account_id": "a1",
+                "accountId": "a2",
+                "wallet_address": "w1",
+                "walletAddress": "w2",
+                "private_key": "pk1",
+                "privateKey": "pk2",
+            },
+            "telegram": {
+                "token": "t1",
+                "chat_id": "c1",
+            },
+            "discord": {
+                "webhook_url": "d1",
+            },
+            "api_server": {
+                "password": "ap1",
+                "jwt_secret_key": "ap2",
+            },
+            "webhook": {
+                "url": "w1",
+            },
+        });
+
+        let sanitized = sanitize_config_json(&config, false);
+
+        // All sensitive values should be redacted
+        assert_eq!(sanitized["exchange"]["key"], "REDACTED");
+        assert_eq!(sanitized["exchange"]["api_key"], "REDACTED");
+        assert_eq!(sanitized["exchange"]["apiKey"], "REDACTED");
+        assert_eq!(sanitized["exchange"]["secret"], "REDACTED");
+        assert_eq!(sanitized["exchange"]["password"], "REDACTED");
+        assert_eq!(sanitized["exchange"]["uid"], "REDACTED");
+        assert_eq!(sanitized["exchange"]["account_id"], "REDACTED");
+        assert_eq!(sanitized["exchange"]["accountId"], "REDACTED");
+        assert_eq!(sanitized["exchange"]["wallet_address"], "REDACTED");
+        assert_eq!(sanitized["exchange"]["walletAddress"], "REDACTED");
+        assert_eq!(sanitized["exchange"]["private_key"], "REDACTED");
+        assert_eq!(sanitized["exchange"]["privateKey"], "REDACTED");
+        assert_eq!(sanitized["telegram"]["token"], "REDACTED");
+        assert_eq!(sanitized["telegram"]["chat_id"], "REDACTED");
+        assert_eq!(sanitized["discord"]["webhook_url"], "REDACTED");
+        assert_eq!(sanitized["api_server"]["password"], "REDACTED");
+        assert_eq!(sanitized["api_server"]["jwt_secret_key"], "REDACTED");
+        assert_eq!(sanitized["webhook"]["url"], "REDACTED");
+        // Non-sensitive should remain
+        assert_eq!(sanitized["exchange"]["name"], "binance");
     }
 }

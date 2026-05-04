@@ -8,7 +8,7 @@ use tracing::info;
 async fn main() -> Result<()> {
     // Parse CLI first to get verbose level
     let cli = Cli::parse();
-    
+
     // Initialize logging
     let log_level = match std::env::var("RUST_LOG") {
         Ok(level) => level,
@@ -20,17 +20,18 @@ async fn main() -> Result<()> {
             }.to_string()
         }
     };
-    
+
     tracing_subscriber::fmt()
         .with_env_filter(log_level)
         .init();
-    
+
     info!("Zuoyou Trade v{} starting...", zuoyou_trade::constants::VERSION);
-    
-    // Get config path from CLI
-    let config_path = cli.config.first().map(|p| p.as_path());
+
+    // Get config paths from CLI (all --config options)
+    let config_paths: Vec<&std::path::Path> = cli.config.iter().map(|p| p.as_path()).collect();
+    let config_path = config_paths.first().copied();
     let userdir = cli.userdir.as_deref();
-    
+
     match cli.command {
         Commands::Trade(args) => {
             run_trade(args, config_path).await?;
@@ -42,7 +43,7 @@ async fn main() -> Result<()> {
             run_new_config(args, userdir).await?;
         }
         Commands::ShowConfig(args) => {
-            run_show_config(args, config_path).await?;
+            run_show_config(args, &config_paths).await?;
         }
         Commands::NewStrategy(args) => {
             run_new_strategy(args, userdir).await?;
@@ -132,6 +133,6 @@ async fn main() -> Result<()> {
             run_webserver(args, config_path).await?;
         }
     }
-    
+
     Ok(())
 }
