@@ -1803,27 +1803,169 @@ pub async fn run_list_exchanges(args: ListExchangesArgs) -> Result<()> {
 
 /// Run list-markets command
 /// Mirrors Freqtrade's `list-markets` subcommand:
-/// Lists all available markets on the exchange.
+/// Lists all available markets (instruments) on the exchange.
 /// Requires exchange connectivity to fetch market data.
 pub async fn run_list_markets(args: ListMarketsArgs) -> Result<()> {
+    use crate::exchange::ccxt_adapter::CcxtAdapter;
+    use crate::exchange::interface::Exchange;
+    use crate::config::types::ExchangeConfig;
+    use std::collections::HashMap;
+
     let exchange_name = args.exchange.as_deref().unwrap_or("binance");
 
-    info!("Fetching markets from {} (requires API connectivity)...", exchange_name);
-    println!("\n  Note: list-markets requires exchange API connectivity.");
-    println!("  This command would fetch markets from {} via the exchange API.", exchange_name);
-    println!("  Ensure API credentials are configured in your config file.");
+    // Build minimal exchange config (no credentials needed for public markets data)
+    let config = ExchangeConfig {
+        name: exchange_name.to_string(),
+        key: None,
+        secret: None,
+        password: None,
+        sandbox: false,
+        ccxt_rate_limit: true,
+        ccxt_config: HashMap::new(),
+        ccxt_sync_config: HashMap::new(),
+        ccxt_async_config: HashMap::new(),
+        pair_whitelist: vec![],
+        pair_blacklist: vec![],
+    };
 
-    if !args.base_currencies.is_empty() {
-        println!("  Base filter: {:?}", args.base_currencies);
-    }
-    if !args.quote_currencies.is_empty() {
-        println!("  Quote filter: {:?}", args.quote_currencies);
-    }
-    if args.all {
-        println!("  Including inactive markets.");
+    info!("Fetching markets from {}...", exchange_name);
+    let mut adapter = CcxtAdapter::from_name(config)?;
+    adapter.initialize().await.map_err(|e| {
+        crate::errors::ZuoyouError::Configuration(
+            format!("Failed to load markets from {}: {}. Check exchange name and connectivity.", exchange_name, e)
+        )
+    })?;
+
+    let markets = adapter.fetch_markets().await?;
+    if markets.is_empty() {
+        println!("No markets found for {}.", exchange_name);
+        return Ok(());
     }
 
-    info!("✓ Market listing command completed (exchange connectivity required)");
+    let active_only = !args.all;
+
+    // Filter markets
+    let mut filtered: Vec<_> = markets.iter().filter(|m| {
+        if active_only && !m.active {
+            return false;
+        }
+        if !args.base_currencies.is_empty()
+            && !args.base_currencies.iter().any(|b| m.base == *b)
+        {
+            return false;
+        }
+        if !args.quote_currencies.is_empty()
+            && !args.quote_currencies.iter().any(|q| m.quote == *q)
+        {
+            return false;
+        }
+        // Filter by trading mode
+        if let Some(ref mode) = args.trading_mode {
+            let mode_lower = mode.to_lowercase();
+            match mode_lower.as_str() {
+                "spot" => if m.r#type != "spot" && m.r#type != "margin" { return false; },
+                "futures" | "future" => if !m.r#type.contains("future") && !m.r#type.contains("swap") && !m.linear.unwrap_or(false) && !m.inverse.unwrap_or(false) { return false; },
+                "margin" => if m.r#type != "margin" { return false; },
+                _ => {},
+            }
+        }
+        true
+    }).collect();
+
+    filtered.sort_by(|a, b| a.symbol.cmp(&b.symbol));
+
+    // Output formats
+    if args.print_json {
+        let json_markets: Vec<_> = filtered.iter().map(|m| {
+            let mut obj = serde_json::Map::new();
+            obj.insert("symbol".into(), serde_json::json!(m.symbol));
+            obj.insert("base".into(), serde_json::json!(m.base));
+            obj.insert("quote".into(), serde_json::json!(m.quote));
+            obj.insert("type".into(), serde_json::json!(m.r#type));
+            obj.insert("active".into(), serde_json::json!(m.active));
+            if let Some(linear) = m.linear {
+                obj.insert("linear".into(), serde_json::json!(linear));
+            }
+            if let Some(inverse) = m.inverse {
+                obj.insert("inverse".into(), serde_json::json!(inverse));
+            }
+            if let Some(min_stake) = m.limits.cost.as_ref().and_then(|l| l.min) {
+                obj.insert("min_stake".into(), serde_json::json!(min_stake.to_string()));
+            }
+            if let Some(max_leverage) = m.limits.leverage.as_ref().and_then(|l| l.max) {
+                obj.insert("max_leverage".into(), serde_json::json!(max_leverage.to_string()));
+            }
+            serde_json::Value::Object(obj)
+        }).collect();
+        println!("{}", serde_json::to_string_pretty(&json_markets)?);
+    } else if args.print_list {
+        for m in &filtered {
+            if args.one_column {
+                println!("{}", m.symbol);
+            } else {
+                println!("  - {}", m.symbol);
+            }
+        }
+    } else if args.print_csv {
+        println!("Id,Symbol,Base,Quote,Active,Type,Spot,Margin,Future,Linear,Inverse,Min Stake");
+        for m in &filtered {
+            let min_stake = m.limits.cost.as_ref().and_then(|l| l.min).map(|s| s.to_string()).unwrap_or_default();
+            println!("{},{},{},{},{},{},{},{},{},{},{},{}",
+                m.symbol, m.symbol, m.base, m.quote,
+                m.active, m.r#type,
+                m.r#type == "spot", m.r#type == "margin",
+                m.r#type.contains("future") || m.r#type.contains("swap"),
+                m.linear.unwrap_or(false), m.inverse.unwrap_or(false),
+                min_stake);
+        }
+    } else {
+        // Table format (default)
+        let spot_count = filtered.iter().filter(|m| m.r#type == "spot").count();
+        let futures_count = filtered.iter().filter(|m| {
+            m.r#type.contains("future") || m.r#type.contains("swap") || m.linear.unwrap_or(false) || m.inverse.unwrap_or(false)
+        }).count();
+        let margin_count = filtered.iter().filter(|m| m.r#type == "margin").count();
+        let total = filtered.len();
+
+        let mode_label = match args.trading_mode.as_deref() {
+            Some("futures") | Some("future") => "futures ",
+            Some("margin") => "margin ",
+            Some("spot") => "spot ",
+            _ => "",
+        };
+
+        println!("\n{}", "=".repeat(110));
+        println!("{:^110}", format!("{}MARKETS ON {} ({} markets)", mode_label.to_uppercase(), exchange_name.to_uppercase(), total));
+        println!("{}\n", "=".repeat(110));
+        println!("{:<20}  {:<8}  {:<8}  {:<6}  {:>6}  {:>5}  {:>6}  {:>6}  {:>8}  {:>8}  {:<12}",
+            "Symbol", "Base", "Quote", "Type", "Active", "Spot", "Fut", "Margin", "Leverage", "Min Stake", "Reason");
+        println!("{}", "-".repeat(110));
+
+        for m in &filtered {
+            let leverage = m.limits.leverage.as_ref()
+                .and_then(|l| l.max)
+                .map(|l| format!("{:.0}x", l))
+                .unwrap_or_else(|| "-".to_string());
+            let min_stake = m.limits.cost.as_ref()
+                .and_then(|l| l.min)
+                .map(|s| format!("{:.4}", s))
+                .unwrap_or_else(|| "-".to_string());
+            let is_fut = m.r#type.contains("future") || m.r#type.contains("swap") || m.linear.unwrap_or(false) || m.inverse.unwrap_or(false);
+            let fut_str = if is_fut { "Yes" } else { "-" };
+            let spot_str = if m.r#type == "spot" { "Yes" } else { "-" };
+            let margin_str = if m.r#type == "margin" { "Yes" } else { "-" };
+
+            println!("{:<20}  {:<8}  {:<8}  {:<6}  {:>6}  {:>5}  {:>6}  {:>6}  {:>8}  {:<12}",
+                m.symbol, m.base, m.quote, m.r#type,
+                if m.active { "Yes" } else { "No" },
+                spot_str, fut_str, margin_str, leverage, min_stake);
+        }
+
+        println!("\n  Spot: {}  |  Futures: {}  |  Margin: {}  |  Total: {}",
+            spot_count, futures_count, margin_count, total);
+    }
+
+    info!("✓ Market listing completed: {} markets", filtered.len());
     Ok(())
 }
 
@@ -1832,24 +1974,141 @@ pub async fn run_list_markets(args: ListMarketsArgs) -> Result<()> {
 /// Lists tradeable pairs on the exchange (markets with '/' symbol).
 /// Requires exchange connectivity.
 pub async fn run_list_pairs(args: ListPairsArgs) -> Result<()> {
+    use crate::exchange::ccxt_adapter::CcxtAdapter;
+    use crate::exchange::interface::Exchange;
+    use crate::config::types::ExchangeConfig;
+    use std::collections::HashMap;
+
     let exchange_name = args.exchange.as_deref().unwrap_or("binance");
 
-    info!("Fetching pairs from {} (requires API connectivity)...", exchange_name);
-    println!("\n  Note: list-pairs requires exchange API connectivity.");
-    println!("  This command would fetch tradeable pairs from {} via the exchange API.", exchange_name);
-    println!("  Ensure API credentials are configured in your config file.");
+    // Build minimal exchange config (no credentials needed for public markets data)
+    let config = ExchangeConfig {
+        name: exchange_name.to_string(),
+        key: None,
+        secret: None,
+        password: None,
+        sandbox: false,
+        ccxt_rate_limit: true,
+        ccxt_config: HashMap::new(),
+        ccxt_sync_config: HashMap::new(),
+        ccxt_async_config: HashMap::new(),
+        pair_whitelist: vec![],
+        pair_blacklist: vec![],
+    };
 
-    if !args.base_currencies.is_empty() {
-        println!("  Base filter: {:?}", args.base_currencies);
-    }
-    if !args.quote_currencies.is_empty() {
-        println!("  Quote filter: {:?}", args.quote_currencies);
-    }
-    if args.all {
-        println!("  Including inactive pairs.");
+    info!("Fetching pairs from {}...", exchange_name);
+    let mut adapter = CcxtAdapter::from_name(config)?;
+    adapter.initialize().await.map_err(|e| {
+        crate::errors::ZuoyouError::Configuration(
+            format!("Failed to load markets from {}: {}. Check exchange name and connectivity.", exchange_name, e)
+        )
+    })?;
+
+    let markets = adapter.fetch_markets().await?;
+    if markets.is_empty() {
+        println!("No markets found for {}.", exchange_name);
+        return Ok(());
     }
 
-    info!("✓ Pair listing command completed (exchange connectivity required)");
+    let active_only = !args.all;
+
+    // Filter to pairs only (symbol contains '/') and apply other filters
+    let mut filtered: Vec<_> = markets.iter().filter(|m| {
+        // Pairs must have '/' in symbol
+        if !m.symbol.contains('/') {
+            return false;
+        }
+        if active_only && !m.active {
+            return false;
+        }
+        if !args.base_currencies.is_empty()
+            && !args.base_currencies.iter().any(|b| m.base == *b)
+        {
+            return false;
+        }
+        if !args.quote_currencies.is_empty()
+            && !args.quote_currencies.iter().any(|q| m.quote == *q)
+        {
+            return false;
+        }
+        // Filter by trading mode
+        if let Some(ref mode) = args.trading_mode {
+            let mode_lower = mode.to_lowercase();
+            match mode_lower.as_str() {
+                "spot" => if m.r#type != "spot" && m.r#type != "margin" { return false; },
+                "futures" | "future" => if !m.r#type.contains("future") && !m.r#type.contains("swap") { return false; },
+                "margin" => if m.r#type != "margin" { return false; },
+                _ => {},
+            }
+        }
+        true
+    }).collect();
+
+    filtered.sort_by(|a, b| a.symbol.cmp(&b.symbol));
+
+    // Output formats
+    if args.print_json {
+        let json_pairs: Vec<_> = filtered.iter().map(|m| {
+            serde_json::json!({
+                "symbol": m.symbol,
+                "base": m.base,
+                "quote": m.quote,
+                "active": m.active,
+                "type": m.r#type,
+                "spot": m.r#type == "spot",
+                "linear": m.linear.unwrap_or(false),
+                "inverse": m.inverse.unwrap_or(false),
+            })
+        }).collect();
+        println!("{}", serde_json::to_string_pretty(&json_pairs)?);
+    } else if args.print_list {
+        for m in &filtered {
+            if args.one_column {
+                println!("{}", m.symbol);
+            } else {
+                println!("  - {}", m.symbol);
+            }
+        }
+        if !args.one_column && !filtered.is_empty() {
+            println!();
+        }
+        println!("\nExchange: {}  |  Pairs: {}", exchange_name, filtered.len());
+    } else if args.print_csv {
+        println!("Symbol,Base,Quote,Active,Type,Spot,Future,Margin");
+        for m in &filtered {
+            let is_fut = m.r#type.contains("future") || m.r#type.contains("swap") || m.linear.unwrap_or(false) || m.inverse.unwrap_or(false);
+            println!("{},{},{},{},{},{},{},{}",
+                m.symbol, m.base, m.quote, m.active, m.r#type,
+                m.r#type == "spot", is_fut, m.r#type == "margin");
+        }
+    } else {
+        // Table format (default)
+        let active_count = filtered.iter().filter(|m| m.active).count();
+        let inactive_count = filtered.len() - active_count;
+
+        println!("\n{}", "=".repeat(100));
+        println!("{:^100}", format!("PAIRS ON {} ({} pairs)", exchange_name.to_uppercase(), filtered.len()));
+        println!("{}\n", "=".repeat(100));
+
+        for m in &filtered {
+            let status = if m.active { "" } else { " (inactive)" };
+            let pair_type = if m.r#type == "spot" {
+                "".to_string()
+            } else {
+                format!(" [{}]", m.r#type)
+            };
+            if args.one_column {
+                println!("{}{}{}", m.symbol, pair_type, status);
+            } else {
+                println!("  - {}{}{}", m.symbol, pair_type, status);
+            }
+        }
+
+        println!("\n  Active: {}  |  Inactive: {}  |  Total: {}",
+            active_count, inactive_count, filtered.len());
+    }
+
+    info!("✓ Pair listing completed: {} pairs", filtered.len());
     Ok(())
 }
 
