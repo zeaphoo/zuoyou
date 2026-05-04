@@ -10,6 +10,8 @@ pub mod hyperopt_loss;
 pub mod hyperopt_parallel;
 pub mod advanced_hyperopt;
 
+pub use hyperopt::{HyperoptEngine, HyperoptConfig, HyperoptEpochResult, HyperoptMetrics, HyperoptParam, ParamType, INITIAL_POINTS, MAX_LOSS, DEFAULT_MIN_TRADES, build_default_spaces, format_results_explanation};
+
 pub use export::{BacktestExporter, ExportFormat};
 pub use cache::{BacktestCache, CacheStats};
 pub use multi_strategy::{MultiStrategyEngine, MultiStrategyConfig, StrategyComparison, MultiStrategyResult};
@@ -47,7 +49,7 @@ pub mod hyperopt_loss_functions;
 pub use lookahead_analysis::{check_lookahead_bias, check_indicator_lookahead};
 pub use recursive_analysis::{check_recursive_bias, calculate_startup_period};
 pub use hyperopt_loss_functions::{
-    HyperoptResult,
+
     loss_profit_drawdown,
     loss_sharpe,
     loss_sortino,

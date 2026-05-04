@@ -396,27 +396,52 @@ pub async fn run_hyperopt(args: HyperoptArgs, config_path: Option<&std::path::Pa
         config.strategy.clone_from(strategy);
     }
 
-    let epochs = args.epochs.unwrap_or(100);
-    let spaces = if args.spaces.is_empty() {
-        "all".to_string()
-    } else {
-        args.spaces.join(",")
+    let epochs = args.epochs.unwrap_or(100) as usize;
+    let loss_fn_name = args.hyperopt_loss.as_deref().unwrap_or("default");
+
+    // Resolve loss function
+    let loss_fn = crate::optimize::hyperopt_loss::get_loss_function(loss_fn_name)
+        .ok_or_else(|| crate::errors::ZuoyouError::Configuration(
+            format!("Unknown loss function: {}", loss_fn_name)
+        ))?;
+
+    // Load strategy
+    let strategy = crate::strategy::StrategyResolver::load_strategy(&config.strategy)?;
+
+    // Build parameter spaces (matching Freqtrade's default spaces)
+    let timeframe_minutes = 5; // Default 5m
+    let params = crate::optimize::hyperopt::build_default_spaces(timeframe_minutes);
+
+    // Build hyperopt config
+    let hyperopt_config = crate::optimize::hyperopt::HyperoptConfig {
+        epochs,
+        spaces: vec![
+            crate::optimize::hyperopt::HyperoptSpace::Roi,
+            crate::optimize::hyperopt::HyperoptSpace::Stoploss,
+            crate::optimize::hyperopt::HyperoptSpace::Trailing,
+            crate::optimize::hyperopt::HyperoptSpace::Trades,
+        ],
+        random_state: 42,
+        min_trades: crate::optimize::hyperopt::DEFAULT_MIN_TRADES,
+        print_all: args.print_all,
+        analyze_per_epoch: false,
+        early_stop: 0,
     };
 
-    let strategy = crate::strategy::StrategyResolver::load_strategy(&config.strategy)?;
-    let param_space = crate::optimize::hyperopt::ParameterSpace::new();
     let mut hyperopt = crate::optimize::hyperopt::HyperoptEngine::new(
-        config.clone(), strategy, param_space,
+        config.clone(),
+        strategy,
+        hyperopt_config,
+        params,
+        loss_fn,
     );
 
-    let results = hyperopt.run(epochs as usize).await?;
+    let results = hyperopt.run().await?;
 
-    if let Some(best) = results.first() {
-        info!("\nBest hyperopt result:");
+    if let Some(best) = hyperopt.get_best_result() {
+        info!("\nBest hyperopt result (epoch {}):", best.current_epoch);
         info!("  Loss: {:.6}", best.loss);
-        info!("  Total profit: {:.2}", best.total_profit);
-        info!("  Trade count: {}", best.total_trades);
-        info!("  Win rate: {:.2}%", best.win_rate * 100.0);
+        info!("  {}", best.results_explanation);
     }
 
     info!("\nHyperopt completed successfully!");

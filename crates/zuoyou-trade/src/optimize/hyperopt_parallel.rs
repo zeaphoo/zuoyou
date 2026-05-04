@@ -2,10 +2,11 @@
 /// Distributes optimization across multiple workers for faster convergence
 use crate::config::Config;
 use crate::errors::{ZuoyouError, Result};
-use crate::optimize::hyperopt::{HyperoptResult};
+use crate::optimize::hyperopt::HyperoptEpochResult;
 use crate::optimize::hyperopt_loss::{HyperoptLossFunction, LossMetrics, LossResult};
 use crate::optimize::hyperopt_params::{HyperoptParameter, ParameterSampler, SampledParameters};
 use serde::{Serialize, Deserialize};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use tracing::{info, debug, error};
@@ -28,7 +29,7 @@ pub struct WorkerConfig {
 pub struct WorkerResult {
     pub worker_id: usize,
     pub epochs_completed: usize,
-    pub results: Vec<HyperoptResult>,
+    pub results: Vec<HyperoptEpochResult>,
     pub best_loss: f64,
     pub execution_time_secs: f64,
     pub error: Option<String>,
@@ -74,8 +75,8 @@ pub struct ParallelHyperoptConfig {
 /// Parallel hyperopt engine
 pub struct ParallelHyperoptEngine {
     config: ParallelHyperoptConfig,
-    all_results: Arc<Mutex<Vec<HyperoptResult>>>,
-    best_result: Arc<Mutex<Option<HyperoptResult>>>,
+    all_results: Arc<Mutex<Vec<HyperoptEpochResult>>>,
+    best_result: Arc<Mutex<Option<HyperoptEpochResult>>>,
 }
 
 impl ParallelHyperoptEngine {
@@ -89,7 +90,7 @@ impl ParallelHyperoptEngine {
     }
 
     /// Run parallel hyperopt optimization
-    pub async fn run(&self) -> Result<(Vec<HyperoptResult>, ParallelStats)> {
+    pub async fn run(&self) -> Result<(Vec<HyperoptEpochResult>, ParallelStats)> {
         let num_workers = self.config.num_workers;
         let total_epochs = self.config.total_epochs;
         let epochs_per_worker = total_epochs / num_workers;
@@ -225,8 +226,8 @@ impl ParallelHyperoptEngine {
     async fn run_worker(
         config: WorkerConfig,
         parameters: Vec<HyperoptParameter>,
-        all_results: Arc<Mutex<Vec<HyperoptResult>>>,
-        best_result: Arc<Mutex<Option<HyperoptResult>>>,
+        all_results: Arc<Mutex<Vec<HyperoptEpochResult>>>,
+        best_result: Arc<Mutex<Option<HyperoptEpochResult>>>,
         loss_fn_name: &str,
     ) -> Result<WorkerResult> {
         let worker_start = std::time::Instant::now();
@@ -249,15 +250,38 @@ impl ParallelHyperoptEngine {
             // Calculate loss
             let loss_result = Self::calculate_loss_for_sampled(&metrics, loss_fn_name)?;
 
-            let hyperopt_result = HyperoptResult {
-                params: sampled.values.clone(),
+            let hyperopt_result = HyperoptEpochResult {
+                current_epoch: global_epoch,
+                params_dict: sampled.values.clone(),
+                params_details: HashMap::new(),
                 loss: loss_result.loss,
+                results_metrics: crate::optimize::hyperopt::HyperoptMetrics {
+                    total_trades: metrics.total_trades,
+                    trades_per_day: 0.0,
+                    profit_total: metrics.total_profit_pct,
+                    profit_total_percent: metrics.total_profit_pct,
+                    profit_mean: metrics.avg_profit,
+                    profit_median: metrics.avg_profit,
+                    profit_factor: metrics.profit_factor,
+                    win_rate: metrics.win_rate,
+                    winning_trades: metrics.profitable_trades,
+                    losing_trades: metrics.losing_trades,
+                    drawdown_high: metrics.max_drawdown_pct,
+                    drawdown_low: metrics.max_drawdown_pct,
+                    max_drawdown: metrics.max_drawdown_pct,
+                    max_drawdown_percent: metrics.max_drawdown_pct,
+                    expectancy: metrics.expectancy,
+                    expectancy_ratio: metrics.expectancy,
+                    sharpe_ratio: metrics.sharpe_ratio.unwrap_or(0.0),
+                    sortino_ratio: metrics.sortino_ratio.unwrap_or(0.0),
+                    calmar_ratio: 0.0,
+                    avg_trade_duration: metrics.avg_duration_mins,
+                    best_trade: metrics.best_trade_pct,
+                    worst_trade: metrics.worst_trade_pct,
+                },
+                results_explanation: String::new(),
                 total_profit: metrics.total_profit_pct,
-                win_rate: metrics.win_rate,
-                total_trades: metrics.total_trades,
-                avg_profit: metrics.avg_profit,
-                max_drawdown: metrics.max_drawdown_pct,
-                shard_id: config.worker_id,
+                is_best: false,
                 is_initial_point: global_epoch < 10,
                 is_random: true,
             };
@@ -362,13 +386,13 @@ impl ParallelHyperoptEngine {
     }
 
     /// Get best result found so far
-    pub fn get_best_result(&self) -> Option<HyperoptResult> {
+    pub fn get_best_result(&self) -> Option<HyperoptEpochResult> {
         let guard = self.best_result.lock().unwrap();
         guard.clone()
     }
 
     /// Get all results
-    pub fn get_all_results(&self) -> Vec<HyperoptResult> {
+    pub fn get_all_results(&self) -> Vec<HyperoptEpochResult> {
         let guard = self.all_results.lock().unwrap();
         guard.clone()
     }
@@ -383,15 +407,15 @@ impl ParallelHyperoptEngine {
     }
 
     /// Load checkpoint and resume
-    pub fn load_checkpoint(filepath: &str) -> Result<Vec<HyperoptResult>> {
+    pub fn load_checkpoint(filepath: &str) -> Result<Vec<HyperoptEpochResult>> {
         let content = std::fs::read_to_string(filepath)?;
-        let results: Vec<HyperoptResult> = serde_json::from_str(&content)?;
+        let results: Vec<HyperoptEpochResult> = serde_json::from_str(&content)?;
         info!("Loaded {} results from checkpoint", results.len());
         Ok(results)
     }
 
     /// Print parallel execution summary
-    pub fn print_summary(stats: &ParallelStats, best_result: Option<&HyperoptResult>) {
+    pub fn print_summary(stats: &ParallelStats, best_result: Option<&HyperoptEpochResult>) {
         println!("\n{}", "=".repeat(80));
         println!("{:^80}", "PARALLEL HYPEROPT RESULTS");
         println!("{}\n", "=".repeat(80));
@@ -408,13 +432,13 @@ impl ParallelHyperoptEngine {
             println!("\nBest Result:");
             println!("  Loss:               {:.4}", best.loss);
             println!("  Total Profit:       {:.2}%", best.total_profit);
-            println!("  Win Rate:           {:.2}%", best.win_rate);
-            println!("  Total Trades:       {}", best.total_trades);
-            println!("  Max Drawdown:       {:.2}%", best.max_drawdown);
-            println!("  Avg Profit:         {:.4}", best.avg_profit);
+            println!("  Win Rate:           {:.2}%", best.results_metrics.win_rate);
+            println!("  Total Trades:       {}", best.results_metrics.total_trades);
+            println!("  Max Drawdown:       {:.2}%", best.results_metrics.max_drawdown);
+            println!("  Avg Profit:         {:.4}", best.results_metrics.profit_mean);
 
             println!("\nBest Parameters:");
-            for (name, value) in &best.params {
+            for (name, value) in &best.params_dict {
                 println!("  {:30} = {}", name, value);
             }
         }

@@ -727,3 +727,114 @@ impl HyperoptLossFunction for CustomLossFunction {
         &self.description
     }
 }
+
+// ============================================================================
+/// Adapter for simple loss functions (fn-based from hyperopt_loss_functions.rs)
+// ============================================================================
+
+/// Adapter that wraps a simple fn(&SimpleHyperoptResult) -> f64 to implement HyperoptLossFunction
+pub struct FunctionLossAdapter {
+    loss_fn: fn(&crate::optimize::hyperopt_loss_functions::SimpleHyperoptResult) -> f64,
+    name: String,
+}
+
+impl FunctionLossAdapter {
+    pub fn new(loss_fn: fn(&crate::optimize::hyperopt_loss_functions::SimpleHyperoptResult) -> f64) -> Self {
+        Self { loss_fn, name: "function_adapter".to_string() }
+    }
+    
+    pub fn with_name(mut self, name: &str) -> Self {
+        self.name = name.to_string();
+        self
+    }
+}
+
+impl HyperoptLossFunction for FunctionLossAdapter {
+    fn calculate(&self, metrics: &LossMetrics) -> LossResult {
+        // Convert LossMetrics to SimpleHyperoptResult for the function
+        let result = crate::optimize::hyperopt_loss_functions::SimpleHyperoptResult {
+            total_profit: metrics.total_profit_pct,
+            total_trades: metrics.total_trades,
+            avg_profit: metrics.avg_profit,
+            win_rate: metrics.win_rate,
+            max_drawdown: metrics.max_drawdown_pct,
+            avg_duration: metrics.avg_duration_mins,
+            trade_count: metrics.total_trades,
+            profit_factor: metrics.profit_factor,
+        };
+        
+        let loss = (self.loss_fn)(&result);
+        
+        LossResult {
+            loss,
+            metrics: metrics.clone(),
+            is_penalized: false,
+            penalty_reason: None,
+        }
+    }
+    
+    fn name(&self) -> &str {
+        &self.name
+    }
+    
+    fn description(&self) -> &str {
+        "Adapter for simple loss functions"
+    }
+}
+
+/// Get loss function by name, returning a Box<dyn HyperoptLossFunction>
+pub fn get_loss_function(name: &str) -> Option<Box<dyn HyperoptLossFunction>> {
+    match name {
+        "default" | "sample" => Some(Box::new(FunctionLossAdapter::new(
+            crate::optimize::hyperopt_loss_functions::loss_default
+        ).with_name("default"))),
+        "profit_drawdown" => Some(Box::new(FunctionLossAdapter::new(
+            crate::optimize::hyperopt_loss_functions::loss_profit_drawdown
+        ).with_name("profit_drawdown"))),
+        "sharpe" => Some(Box::new(FunctionLossAdapter::new(
+            crate::optimize::hyperopt_loss_functions::loss_sharpe
+        ).with_name("sharpe"))),
+        "sortino" => Some(Box::new(FunctionLossAdapter::new(
+            crate::optimize::hyperopt_loss_functions::loss_sortino
+        ).with_name("sortino"))),
+        "calmar" => Some(Box::new(FunctionLossAdapter::new(
+            crate::optimize::hyperopt_loss_functions::loss_calmar
+        ).with_name("calmar"))),
+        "max_drawdown" => Some(Box::new(FunctionLossAdapter::new(
+            crate::optimize::hyperopt_loss_functions::loss_max_drawdown
+        ).with_name("max_drawdown"))),
+        "only_profit" => Some(Box::new(FunctionLossAdapter::new(
+            crate::optimize::hyperopt_loss_functions::loss_only_profit
+        ).with_name("only_profit"))),
+        "multi_metric" => Some(Box::new(FunctionLossAdapter::new(
+            crate::optimize::hyperopt_loss_functions::loss_multi_metric
+        ).with_name("multi_metric"))),
+        "short_trade_dur" => Some(Box::new(FunctionLossAdapter::new(
+            crate::optimize::hyperopt_loss_functions::loss_short_trade_dur
+        ).with_name("short_trade_dur"))),
+        "max_drawdown_relative" => Some(Box::new(FunctionLossAdapter::new(
+            crate::optimize::hyperopt_loss_functions::loss_max_drawdown_relative
+        ).with_name("max_drawdown_relative"))),
+        "max_drawdown_per_pair" => Some(Box::new(FunctionLossAdapter::new(
+            crate::optimize::hyperopt_loss_functions::loss_max_drawdown_per_pair
+        ).with_name("max_drawdown_per_pair"))),
+        _ => None,
+    }
+}
+
+/// Get list of all available loss function names
+pub fn available_loss_functions() -> Vec<&'static str> {
+    vec![
+        "default",
+        "profit_drawdown",
+        "sharpe",
+        "sortino",
+        "calmar",
+        "max_drawdown",
+        "only_profit",
+        "multi_metric",
+        "short_trade_dur",
+        "max_drawdown_relative",
+        "max_drawdown_per_pair",
+    ]
+}
