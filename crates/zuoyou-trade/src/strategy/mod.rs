@@ -5,7 +5,7 @@ pub mod sample_strategy;
 pub mod resolver;
 pub mod updater;
 
-pub use interface::{IStrategy, MarketDirection};
+pub use interface::{IStrategy, MarketDirection, ExitType, ExitCheckTuple};
 pub use sample_strategy::SampleStrategy;
 pub use resolver::StrategyResolver;
 pub use updater::{StrategyUpdater, UpdateSummary};
