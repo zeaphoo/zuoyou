@@ -1931,9 +1931,21 @@ pub async fn run_list_hyperopt_loss(args: ListHyperoptLossArgs) -> Result<()> {
 /// Mirrors Freqtrade's `show-trades` subcommand:
 /// Prints selected (or all) trades from the database.
 pub async fn run_show_trades(args: ShowTradesArgs) -> Result<()> {
-    let db_url = args.db_url.as_deref().unwrap_or("sqlite:///tradesv3.sqlite");
-    let db_path = db_url.strip_prefix("sqlite://").unwrap_or(db_url);
+    use crate::persistence::TradeRepository;
+    use rust_decimal::Decimal;
+    use sqlx::sqlite::SqlitePoolOptions;
 
+    let db_url = args.db_url.as_deref().unwrap_or("sqlite:///tradesv3.sqlite");
+    // Normalize URL: "sqlite:///path" -> "sqlite:path"
+    let normalized_url = if db_url.starts_with("sqlite:///") {
+        format!("sqlite:{}", db_url.strip_prefix("sqlite:///").unwrap())
+    } else if db_url.starts_with("sqlite:") {
+        db_url.to_string()
+    } else {
+        format!("sqlite:{}", db_url)
+    };
+
+    let db_path = normalized_url.strip_prefix("sqlite:").unwrap_or(db_url);
     if !std::path::Path::new(db_path).exists() {
         return Err(crate::errors::ZuoyouError::Configuration(
             format!("Database file '{}' does not exist. Run the bot first to create the database.", db_path)
@@ -1941,23 +1953,104 @@ pub async fn run_show_trades(args: ShowTradesArgs) -> Result<()> {
     }
 
     info!("Loading trades from database: {}", db_path);
-    println!("\n  Note: show-trades reads from the SQLite trade database at: {}", db_path);
 
-    if !args.trade_ids.is_empty() {
-        println!("  Filtering by trade IDs: {:?}", args.trade_ids);
+    // Open SQLite pool
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect(&normalized_url)
+        .await
+        .map_err(|e| crate::errors::ZuoyouError::Configuration(format!("Failed to open database: {}", e)))?;
+
+    let repo = TradeRepository::new(pool);
+
+    let trades: Vec<crate::persistence::models::Trade> = if !args.trade_ids.is_empty() {
+        let mut result = Vec::new();
+        for id in &args.trade_ids {
+            if let Some(trade) = repo.get_trade(*id).await? {
+                result.push(trade);
+            } else {
+                warn!("Trade with ID {} not found", id);
+            }
+        }
+        result
+    } else {
+        repo.get_all_trades().await?
+    };
+
+    if trades.is_empty() {
+        println!("No trades found in database.");
+        return Ok(());
     }
-
-    println!("\n  Full trade display requires SQLx database queries.");
-    println!("  The trade database is managed by the persistence layer (sqlx + SQLite).");
-    println!("  To view trades, you can also use a SQLite browser on: {}", db_path);
 
     if args.print_json {
-        println!("\n  JSON output format would include: id, pair, is_open, open_rate, close_rate,");
-        println!("  open_date, close_date, profit_ratio, profit_abs, stake_amount, amount,");
-        println!("  enter_tag, exit_reason, open_order_id, close_order_id");
+        let json_trades: Vec<_> = trades.iter().map(|t| {
+            serde_json::json!({
+                "id": t.id,
+                "pair": t.pair,
+                "is_open": t.is_open,
+                "open_rate": t.open_rate.to_string(),
+                "close_rate": t.close_rate.map(|r| r.to_string()),
+                "open_date": t.open_timestamp.to_rfc3339(),
+                "close_date": t.close_timestamp.map(|d| d.to_rfc3339()),
+                "profit_ratio": t.profit_ratio.map(|p| p.to_string()),
+                "profit_abs": t.close_profit_abs.map(|p| p.to_string()),
+                "stake_amount": t.stake_amount.to_string(),
+                "amount": t.amount.map(|a| a.to_string()),
+                "enter_tag": t.entry_tag,
+                "exit_reason": t.exit_reason,
+                "open_order_id": t.open_order_id,
+                "close_order_id": t.closing_order_id,
+                "strategy": t.strategy,
+                "timeframe": t.timeframe,
+                "is_short": t.is_short,
+                "leverage": t.leverage.to_string(),
+                "stop_loss": t.stop_loss.map(|s| s.to_string()),
+                "trailing_stop": t.trailing_stop,
+            })
+        }).collect();
+        println!("{}", serde_json::to_string_pretty(&json_trades)?);
+    } else {
+        println!("\n{}", "=".repeat(130));
+        println!("{:^130}", format!("TRADES IN DATABASE ({} trades)", trades.len()));
+        println!("{}\n", "=".repeat(130));
+        println!("{:<5}  {:<15}  {:>5}  {:>12}  {:>12}  {:>12}  {:>10}  {:>10}  {:>15}  {:>8}  {:<15}  {:<10}",
+            "ID", "Pair", "Side", "Open Rate", "Close Rate", "Amount", "Profit", "Profit%", "Enter Tag", "Exit Reason", "Open Date", "Status");
+        println!("{}", "-".repeat(130));
+
+        for t in &trades {
+            let side = if t.is_short { "SHORT" } else { "LONG" };
+            let open_rate = format!("{}", t.open_rate);
+            let close_rate = t.close_rate.map(|r| format!("{}", r)).unwrap_or_else(|| "-".to_string());
+            let profit_pct = t.profit_ratio.map(|p| {
+                let pct = p * Decimal::try_from(100).unwrap_or(Decimal::ZERO);
+                format!("{:.2}%", pct)
+            }).unwrap_or_else(|| "-".to_string());
+            let profit_abs = t.close_profit_abs.map(|p| format!("{:.8}", p)).unwrap_or_else(|| "-".to_string());
+            let amount = t.amount.map(|a| format!("{:.8}", a)).unwrap_or_else(|| "-".to_string());
+            let enter_tag = t.entry_tag.as_deref().unwrap_or("-");
+            let exit_reason = t.exit_reason.as_deref().unwrap_or("-");
+            let status = if t.is_open { "OPEN" } else { "CLOSED" };
+            let open_date = t.open_timestamp.format("%Y-%m-%d %H:%M");
+
+            println!("{:<5}  {:<15}  {:>5}  {:>12}  {:>12}  {:>12}  {:>10}  {:>10}  {:>15}  {:<8}  {:}  {:<10}",
+                t.id, t.pair, side, open_rate, close_rate, amount,
+                profit_abs, profit_pct, enter_tag, exit_reason, open_date, status);
+        }
+
+        // Summary
+        let open_count = trades.iter().filter(|t| t.is_open).count();
+        let closed_count = trades.len() - open_count;
+        println!("{}", "-".repeat(130));
+
+        let total_profit: Decimal = trades.iter()
+            .filter_map(|t| t.close_profit_abs)
+            .fold(Decimal::ZERO, |acc, p| acc + p);
+        println!("\n  Open: {}  |  Closed: {}  |  Total: {}",
+            open_count, closed_count, trades.len());
+        println!("  Total profit (closed trades): {:.8}", total_profit);
     }
 
-    info!("✓ Trade display command completed (database query required)");
+    info!("✓ Trade display completed");
     Ok(())
 }
 
