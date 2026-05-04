@@ -87,10 +87,10 @@ async fn main() -> Result<()> {
             run_hyperopt_show(args).await?;
         }
         Commands::LookaheadAnalysis(args) => {
-            run_lookahead_analysis(args).await?;
+            run_lookahead_analysis(args, config_path).await?;
         }
         Commands::RecursiveAnalysis(args) => {
-            run_recursive_analysis(args).await?;
+            run_recursive_analysis(args, config_path).await?;
         }
         Commands::ListExchanges(args) => {
             run_list_exchanges(args).await?;

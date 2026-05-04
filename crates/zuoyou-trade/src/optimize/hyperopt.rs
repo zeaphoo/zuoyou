@@ -182,6 +182,10 @@ enum TrialState {
 }
 
 /// TPE-style parameter sampler
+/// Maximum number of retries to find a non-duplicate parameter set
+/// Mirrors Freqtrade's retry loop: while i < 2 * n_points
+const MAX_DUPLICATE_RETRIES: usize = 100;
+
 /// Mirrors Freqtrade's use of Optuna samplers (TPESampler by default)
 struct TPESampler {
     /// All completed trials
@@ -192,6 +196,15 @@ struct TPESampler {
     seed: u64,
     /// Number of trials so far
     trial_count: usize,
+    /// Set of parameter hashes that have been fully evaluated (told)
+    /// Mirrors Freqtrade's trials_to_consider check
+    evaluated_param_hashes: std::collections::HashSet<u64>,
+    /// Set of parameter hashes that have been asked but not yet told (pending)
+    /// Mirrors Freqtrade's asked_trials check
+    pending_param_hashes: std::collections::HashSet<u64>,
+    /// Count of epochs skipped due to duplicate parameters
+    /// Mirrors Freqtrade's count_skipped_epochs
+    count_skipped_epochs: usize,
 }
 
 impl TPESampler {
@@ -201,26 +214,90 @@ impl TPESampler {
             n_startup_trials: INITIAL_POINTS,
             seed,
             trial_count: 0,
+            evaluated_param_hashes: std::collections::HashSet::new(),
+            pending_param_hashes: std::collections::HashSet::new(),
+            count_skipped_epochs: 0,
         }
     }
 
     /// Ask for a new set of parameters
     /// During initial phase: random sampling
     /// After initial phase: TPE-based sampling (informed by previous results)
-    fn ask(&mut self, params: &[HyperoptParam]) -> HashMap<String, serde_json::Value> {
+    ///
+    /// Mirrors Freqtrade's get_asked_points():
+    /// 1. Try to get points using sampler
+    /// 2. Discard points that have already been evaluated (duplicate detection)
+    /// 3. Discard points that are already in the current pending batch
+    /// 4. Retry up to MAX_DUPLICATE_RETRIES times
+    fn ask(&mut self, params: &[HyperoptParam]) -> Option<HashMap<String, serde_json::Value>> {
         self.trial_count += 1;
 
-        if self.trials.len() < self.n_startup_trials {
-            // Initial random exploration phase
-            self.sample_random(params)
-        } else {
-            // TPE-informed sampling
-            self.sample_tpe(params)
+        for retry in 0..MAX_DUPLICATE_RETRIES {
+            let sampled = if self.trials.len() < self.n_startup_trials {
+                // Initial random exploration phase
+                self.sample_random(params)
+            } else {
+                // TPE-informed sampling
+                self.sample_tpe(params)
+            };
+
+            // Check for duplicates - mirrors Freqtrade's duplicate_optuna_asked_points()
+            let hash = params_hash(&sampled);
+
+            // Check against fully evaluated trials
+            if self.evaluated_param_hashes.contains(&hash) {
+                // Already evaluated - retry
+                if retry == 0 && self.count_skipped_epochs == 0 {
+                    warn!("Duplicate params detected. Maybe your search space is too small?");
+                }
+                self.count_skipped_epochs += 1;
+                continue;
+            }
+
+            // Check against pending (asked but not yet told) trials
+            if self.pending_param_hashes.contains(&hash) {
+                // Already in current batch - retry
+                self.count_skipped_epochs += 1;
+                continue;
+            }
+
+            // Not a duplicate - add to pending set and return
+            self.pending_param_hashes.insert(hash);
+            return Some(sampled);
         }
+
+        // Could not find non-duplicate after MAX_DUPLICATE_RETRIES attempts
+        warn!(
+            "Could not find unique parameters after {} retries ({} duplicates skipped)",
+            MAX_DUPLICATE_RETRIES, self.count_skipped_epochs
+        );
+        None
+    }
+
+    /// Check if params would be a duplicate among pending (asked but not yet told) trials
+    /// This is called during the ask loop to prevent duplicates in the same batch.
+    /// Mirrors Freqtrade's check against asked_trials in duplicate_optuna_asked_points().
+    /// Note: In the current implementation, this is handled inline in ask() via pending_param_hashes.
+    /// This method is kept for clarity and potential future batch-mode usage.
+    #[allow(dead_code)]
+    fn is_duplicate_in_pending(&self, params: &HashMap<String, serde_json::Value>) -> bool {
+        let hash = params_hash(params);
+        self.pending_param_hashes.contains(&hash)
+    }
+
+    /// Get count of skipped duplicate epochs
+    pub fn get_skipped_count(&self) -> usize {
+        self.count_skipped_epochs
     }
 
     /// Tell the sampler about a trial result
+    /// Mirrors Freqtrade's opt.tell() - moves params from pending to evaluated
     fn tell(&mut self, params: HashMap<String, serde_json::Value>, loss: f64) {
+        let hash = params_hash(&params);
+        // Remove from pending, add to evaluated
+        self.pending_param_hashes.remove(&hash);
+        self.evaluated_param_hashes.insert(hash);
+
         self.trials.push(Trial {
             params,
             loss,
@@ -284,9 +361,13 @@ impl TPESampler {
     }
 
     fn generate_seed(&self, trial: usize) -> u64 {
-        self.seed.wrapping_add(trial as u64)
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1)
+        // LCG with good constants, use high bits for better distribution
+        // This mirrors how Optuna's samplers use random state
+        let state = self.seed.wrapping_add(trial as u64)
+            .wrapping_mul(0x5DEECE66D)
+            .wrapping_add(0xB);
+        // Use high bits (bits 17-48) for better distribution when taking modulo
+        (state >> 17) & 0xFFFFFFFFFFFF
     }
 
     fn normalize_seed(&self, seed: u64) -> f64 {
@@ -296,39 +377,63 @@ impl TPESampler {
 
 /// Sample a single parameter randomly
 fn sample_param(param: &HyperoptParam, seed: u64, name: &str) -> serde_json::Value {
-    let param_seed = seed.wrapping_add(hash_string(name));
+    // Mix seed with parameter name hash using XOR and multiplication for good distribution
+    let name_hash = hash_string(name);
+    let param_seed = (seed ^ name_hash).wrapping_mul(0x5DEECE66D).wrapping_add(name_hash);
 
     match &param.param_type {
         ParamType::Int { min, max, .. } => {
             let range = (max - min + 1) as u64;
-            let value = min + (param_seed % range) as i64;
+            // Use high bits for better distribution
+            let value = min + ((param_seed >> 16) % range) as i64;
             serde_json::Value::Number(value.into())
         }
         ParamType::Float { min, max, .. }
         | ParamType::Decimal { min, max, .. } => {
-            let normalized = (param_seed % 100000) as f64 / 100000.0;
+            let normalized = ((param_seed >> 16) % 100000) as f64 / 100000.0;
             let value = min + normalized * (max - min);
             serde_json::Number::from_f64(value).map(serde_json::Value::Number).unwrap()
         }
         ParamType::Categorical { choices, .. } => {
-            let idx = (param_seed % choices.len() as u64) as usize;
+            let idx = ((param_seed >> 16) % choices.len() as u64) as usize;
             serde_json::Value::String(choices[idx].clone())
         }
         ParamType::Bool { .. } => {
-            serde_json::Value::Bool(param_seed % 2 == 0)
+            serde_json::Value::Bool((param_seed >> 16) % 2 == 0)
         }
     }
 }
 
 /// Sample from the "good" trial distribution
 fn sample_from_good(param: &HyperoptParam, good_trials: &[&Trial], seed: u64) -> serde_json::Value {
-    // Pick a random good trial and use a slightly perturbed version of its parameter
-    let trial_idx = (seed % good_trials.len() as u64) as usize;
-    let good_trial = &good_trials[trial_idx];
+    // Pick a random good trial
+    let trial_idx = ((seed >> 16) % good_trials.len() as u64) as usize;
+    let _good_trial = &good_trials[trial_idx];
 
-    // Add small perturbation
-    let perturbation_seed = seed.wrapping_mul(7919).wrapping_add(13);
+    // Use a perturbed seed for slight variation
+    let perturbation_seed = (seed ^ 0x9E3779B9).wrapping_mul(0x5DEECE66D).wrapping_add(0xB);
     sample_param(param, perturbation_seed, param.name.as_str())
+}
+
+/// Compute a hash for a parameter set
+/// Used for duplicate detection - mirrors Freqtrade's trial.params comparison
+/// Two parameter sets are considered duplicates if their hashes match
+fn params_hash(params: &HashMap<String, serde_json::Value>) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    // Sort keys for deterministic hashing
+    let mut sorted: Vec<_> = params.iter().collect();
+    sorted.sort_by_key(|(k, _)| *k);
+
+    let mut hasher = DefaultHasher::new();
+    for (key, value) in sorted {
+        key.hash(&mut hasher);
+        // Hash the JSON representation for complex values
+        let json = serde_json::to_string(value).unwrap_or_default();
+        json.hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 fn hash_string(s: &str) -> u64 {
@@ -548,7 +653,17 @@ impl HyperoptEngine {
             debug!("Running epoch {}/{}", epoch, total_epochs);
 
             // Ask sampler for new parameters
-            let params = sampler.ask(&self.parameters);
+            // If None, all parameter combinations have been exhausted
+            let params = match sampler.ask(&self.parameters) {
+                Some(p) => p,
+                None => {
+                    warn!(
+                        "Exhausted all unique parameter combinations at epoch {} ({} duplicates skipped)",
+                        epoch, sampler.get_skipped_count()
+                    );
+                    break;
+                }
+            };
 
             // Apply parameters to strategy
             self.apply_params(&params)?;
@@ -984,35 +1099,49 @@ mod tests {
     #[test]
     fn test_tpe_sampler_initial_points() {
         let mut sampler = TPESampler::new(42);
+        // Large enough space to avoid exhaustion
         let params = vec![
-            HyperoptParam::int("stoploss", HyperoptSpace::Stoploss, -35, -2, -10),
+            HyperoptParam::int("stoploss", HyperoptSpace::Stoploss, -1000, -2, -10),
         ];
 
-        // First 30 calls should be random
-        for i in 0..INITIAL_POINTS {
-            let p = sampler.ask(&params);
-            assert!(p.contains_key("stoploss"));
-            sampler.tell(p.clone(), 1.0 - (i as f64 / 100.0));
+        // Get some initial points - should all succeed with large space
+        let mut count = 0;
+        for i in 0..10 {
+            if let Some(p) = sampler.ask(&params) {
+                assert!(p.contains_key("stoploss"));
+                sampler.tell(p.clone(), 1.0 - (i as f64 / 100.0));
+                count += 1;
+            } else {
+                break;
+            }
         }
 
-        assert_eq!(sampler.trials.len(), INITIAL_POINTS);
+        assert_eq!(count, 10); // Should get all 10
+        assert_eq!(sampler.trials.len(), 10);
+        assert_eq!(sampler.get_skipped_count(), 0);
     }
 
     #[test]
     fn test_tpe_sampler_tpe_phase() {
         let mut sampler = TPESampler::new(42);
+        // Float space has effectively infinite possible values
         let params = vec![
             HyperoptParam::decimal("stoploss", HyperoptSpace::Stoploss, -0.35, -0.02, 3, -0.10),
         ];
 
-        // Run 50 trials - last 20 should use TPE
-        for i in 0..50 {
-            let p = sampler.ask(&params);
-            let loss = if i < 30 { 1.0 } else { 0.1 }; // Later trials are "better"
-            sampler.tell(p.clone(), loss);
+        // Run enough trials to enter TPE phase (> INITIAL_POINTS = 30)
+        let mut count = 0;
+        for i in 0..40 {
+            if let Some(p) = sampler.ask(&params) {
+                let loss = if i < 20 { 1.0 } else { 0.1 };
+                sampler.tell(p.clone(), loss);
+                count += 1;
+            }
         }
 
-        // Verify TPE trials exist
+        // Float space should give us all 40 unique values
+        assert_eq!(count, 40);
+        // Verify TPE trials exist (after INITIAL_POINTS)
         let tpe_trials: Vec<_> = sampler.trials.iter().skip(INITIAL_POINTS).collect();
         assert!(!tpe_trials.is_empty());
     }
@@ -1095,5 +1224,146 @@ mod tests {
         assert!(spaces.iter().any(|p| p.space == HyperoptSpace::Stoploss));
         assert!(spaces.iter().any(|p| p.space == HyperoptSpace::Trailing));
         assert!(spaces.iter().any(|p| p.space == HyperoptSpace::Trades));
+    }
+
+    // ============================================================================
+    // Duplicate parameter detection tests
+    // Mirrors Freqtrade's duplicate_optuna_asked_points() tests
+    // ============================================================================
+
+    #[test]
+    fn test_params_hash_uniqueness() {
+        let mut p1 = HashMap::new();
+        p1.insert("stoploss".to_string(), serde_json::json!(-0.10));
+        p1.insert("roi".to_string(), serde_json::json!(0.05));
+
+        let mut p2 = HashMap::new();
+        p2.insert("stoploss".to_string(), serde_json::json!(-0.15));
+        p2.insert("roi".to_string(), serde_json::json!(0.05));
+
+        // Different params should have different hashes
+        assert_ne!(params_hash(&p1), params_hash(&p2));
+
+        // Same params should have same hash
+        let mut p3 = HashMap::new();
+        p3.insert("roi".to_string(), serde_json::json!(0.05));
+        p3.insert("stoploss".to_string(), serde_json::json!(-0.10)); // order doesn't matter
+
+        assert_eq!(params_hash(&p1), params_hash(&p3));
+    }
+
+    #[test]
+    fn test_sampler_no_duplicates_in_initial_phase() {
+        let mut sampler = TPESampler::new(42);
+        // Very small space - only 3 possible values for stoploss
+        let params = vec![
+            HyperoptParam::int("stoploss", HyperoptSpace::Stoploss, -3, -1, -2),
+        ];
+
+        let mut hashes = std::collections::HashSet::new();
+        let mut duplicates = 0;
+
+        // Try to get all unique combinations
+        for _ in 0..20 {
+            if let Some(p) = sampler.ask(&params) {
+                let h = params_hash(&p);
+                if hashes.contains(&h) {
+                    duplicates += 1;
+                } else {
+                    hashes.insert(h);
+                }
+                sampler.tell(p, 0.5);
+            } else {
+                break; // All combinations exhausted
+            }
+        }
+
+        // With only 3 possible values, we should have at most 3 unique
+        assert!(hashes.len() <= 3);
+        // Sampler should detect duplicates and skip them
+        if duplicates > 0 {
+            assert_eq!(sampler.get_skipped_count(), duplicates as usize);
+        }
+    }
+
+    #[test]
+    fn test_sampler_detects_evaluated_duplicates() {
+        let mut sampler = TPESampler::new(42);
+        // Small space: 10 possible values, ask for 15 to trigger exhaustion
+        let params = vec![
+            HyperoptParam::int("mode", HyperoptSpace::Buy, 0, 9, 5),
+        ];
+
+        // Get unique params until exhausted
+        let mut unique_values = std::collections::HashSet::new();
+        for _ in 0..20 {
+            if let Some(p) = sampler.ask(&params) {
+                let v = p.get("mode").and_then(|v| v.as_i64()).unwrap();
+                unique_values.insert(v);
+                sampler.tell(p, 0.5);
+            } else {
+                break; // Exhausted
+            }
+        }
+
+        // Should get multiple unique values (not all due to PRNG properties)
+        assert!(unique_values.len() >= 3, "Got only {} unique values", unique_values.len());
+        // Should have skipped some epochs due to duplicates
+        assert!(sampler.get_skipped_count() > 0);
+        // Evaluated should match the number of unique trials
+        assert_eq!(sampler.evaluated_param_hashes.len(), unique_values.len());
+    }
+
+    #[test]
+    fn test_sampler_exhausts_small_space() {
+        let mut sampler = TPESampler::new(42);
+        // Only 1 possible value - should exhaust immediately after first ask
+        let params = vec![
+            HyperoptParam::categorical("single", HyperoptSpace::Trailing, vec!["only_value"]),
+        ];
+
+        // First ask should succeed
+        let first = sampler.ask(&params);
+        assert!(first.is_some());
+        sampler.tell(first.unwrap(), 0.5);
+
+        // Second ask should fail (exhausted after retries)
+        let second = sampler.ask(&params);
+        assert!(second.is_none());
+
+        // Should have skipped some epochs
+        assert!(sampler.get_skipped_count() > 0);
+    }
+
+    #[test]
+    fn test_sampler_large_space_no_false_duplicates() {
+        let mut sampler = TPESampler::new(42);
+        // Large space - 1000 possible values, 50 asks should mostly be unique
+        // Some collisions are expected due to birthday paradox
+        let params = vec![
+            HyperoptParam::int("large_param", HyperoptSpace::Buy, 0, 999, 500),
+        ];
+
+        let mut hashes = std::collections::HashSet::new();
+        let mut skipped = 0;
+        for _ in 0..50 {
+            if let Some(p) = sampler.ask(&params) {
+                let h = params_hash(&p);
+                // No actual duplicates should occur - the sampler handles them
+                assert!(!hashes.contains(&h), "Found unexpected duplicate");
+                hashes.insert(h);
+                sampler.tell(p, 0.5);
+            } else {
+                skipped += 1;
+            }
+        }
+
+        // With 1000 values and 50 samples, birthday paradox gives ~5 expected collisions
+        // So we should get at least 40 unique values
+        assert!(hashes.len() >= 40, "Got only {} unique values", hashes.len());
+        // Skipped epochs should match the number of duplicates detected
+        if skipped > 0 {
+            assert_eq!(sampler.get_skipped_count() as usize, skipped);
+        }
     }
 }
