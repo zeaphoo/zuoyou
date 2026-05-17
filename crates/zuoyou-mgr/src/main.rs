@@ -1,4 +1,5 @@
 mod auth;
+mod config;
 mod db;
 #[path = "freqtrade/mod.rs"]
 mod freqtrade;
@@ -6,8 +7,16 @@ mod models;
 mod routes;
 mod state;
 
-use axum::{routing::{get, post, any}, Router};
-use crate::auth::{generate_random_password, hash_password, save_admin_password};
+use axum::{
+    body::Body,
+    extract::Request,
+    middleware::{self, Next},
+    response::Response,
+    routing::{get, post, any},
+    Router,
+};
+use crate::auth::{generate_random_password, hash_password, save_admin_password, verify_token};
+use crate::config::AppConfig;
 use sqlx::SqlitePool;
 use std::sync::Arc;
 use tower_http::cors::CorsLayer;
@@ -28,24 +37,39 @@ async fn main() -> anyhow::Result<()> {
         .with(tracing_subscriber::fmt::layer())
         .init();
 
-    // Initialize database
-    let database_url = std::env::var("DATABASE_URL")
-        .unwrap_or_else(|_| {
-            // Use current working directory for database
-            let current_dir = std::env::current_dir().unwrap_or_default();
-            let db_path = current_dir.join("zuoyou.db");
-            format!("sqlite:{}", db_path.to_string_lossy())
-        });
+    // Load configuration
+    let config = AppConfig::load();
+    tracing::info!("Starting {} v{} (released: {})", config.app_name, config.version, config.release_date);
+    tracing::info!("Data directory: {}", config.data_dir.display());
 
-    // Ensure database directory exists
-    if let Some(db_path) = database_url.strip_prefix("sqlite:") {
-        // Remove "sqlite:" prefix
-        if let Some(parent) = std::path::Path::new(db_path).parent()
-            && let Err(e) = tokio::fs::create_dir_all(parent).await {
-                tracing::warn!("Failed to create database directory: {}", e);
-            }
+    // Ensure data directory exists
+    if let Err(e) = tokio::fs::create_dir_all(&config.data_dir).await {
+        tracing::warn!("Failed to create data directory: {}", e);
     }
-    
+
+    // Initialize database
+    let db_path = config.data_dir.join("zuoyou.db");
+
+    // Resolve to absolute path
+    let db_path = if db_path.is_absolute() {
+        db_path
+    } else {
+        std::env::current_dir().unwrap_or_default().join(&db_path)
+    };
+
+    // Ensure parent directory exists
+    if let Some(parent) = db_path.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+
+    // Create empty db file if not exists
+    if !db_path.exists() {
+        tokio::fs::File::create(&db_path).await?;
+    }
+
+    let database_url = std::env::var("DATABASE_URL")
+        .unwrap_or_else(|_| format!("sqlite:{}", db_path.to_string_lossy()));
+
     let pool = SqlitePool::connect(&database_url).await?;
     
     // Run migrations
@@ -53,7 +77,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("Database migrations completed");
 
     // Check and create admin user if needed
-    if let Err(e) = check_and_create_admin(&pool).await {
+    if let Err(e) = check_and_create_admin(&pool, &config).await {
         tracing::error!("Failed to create admin user: {}", e);
     }
 
@@ -72,7 +96,7 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn check_and_create_admin(pool: &SqlitePool) -> anyhow::Result<()> {
+async fn check_and_create_admin(pool: &SqlitePool, config: &AppConfig) -> anyhow::Result<()> {
     // Check if any users exist
     let count = db::count_users(pool).await?;
 
@@ -87,13 +111,14 @@ async fn check_and_create_admin(pool: &SqlitePool) -> anyhow::Result<()> {
 
         db::insert_admin_user(pool, &admin_id, &password_hash, &now).await?;
 
-        // Save password to file
-        save_admin_password(&admin_password)?;
+        // Save password to data directory
+        let password_path = config.data_path("admin_password.txt");
+        save_admin_password(&admin_password, &password_path)?;
 
         tracing::info!("============================================");
         tracing::info!("Admin user created automatically");
         tracing::info!("Username: admin");
-        tracing::info!("Password saved to: admin_password.txt");
+        tracing::info!("Password saved to: {}", password_path.display());
         tracing::info!("============================================");
     }
 
@@ -101,10 +126,12 @@ async fn check_and_create_admin(pool: &SqlitePool) -> anyhow::Result<()> {
 }
 
 fn create_router(state: AppState) -> Router {
-    // API routes
-    let api_routes = Router::new()
-        // Auth routes
-        .route("/api/auth/login", post(routes::login))
+    // Public API routes (no auth required)
+    let public_routes = Router::new()
+        .route("/api/auth/login", post(routes::login));
+
+    // Protected API routes (auth required)
+    let protected_routes = Router::new()
         .route("/api/auth/logout", post(routes::logout))
         .route("/api/auth/me", get(routes::get_current_user))
         // Dashboard
@@ -119,7 +146,7 @@ fn create_router(state: AppState) -> Router {
         .route("/api/trades", get(routes::get_trades))
         .route("/api/agents/{id}/trades", get(routes::get_agent_trades_handler))
         .route("/api/agents/{id}/performance", get(routes::get_agent_performance_handler))
-        // Freqtrade typed endpoints (used by the console's Bot Detail screen)
+        // Freqtrade typed endpoints
         .route("/api/agents/{id}/logs", get(routes::freqtrade_logs))
         .route("/api/agents/{id}/open_trades", get(routes::freqtrade_open_trades))
         .route("/api/agents/{id}/balance", get(routes::freqtrade_balance))
@@ -131,16 +158,46 @@ fn create_router(state: AppState) -> Router {
         .route("/api/agents/{id}/show_config", get(routes::freqtrade_show_config))
         .route("/api/agents/{id}/reload_config", post(routes::freqtrade_reload_config))
         .route("/api/agents/{id}/pair_candles", get(routes::freqtrade_pair_candles))
-        // Freqtrade API Proxy (for zuoyou-ui integration)
-        .route("/api/agents/{id}/ft/{*path}", any(routes::proxy_freqtrade));
+        // Freqtrade API Proxy
+        .route("/api/agents/{id}/ft/{*path}", any(routes::proxy_freqtrade))
+        .route_layer(middleware::from_fn(auth_middleware));
 
-    // Serve static files from web/dist
-    let static_files = ServeDir::new("web/dist")
-        .not_found_service(ServeDir::new("web/dist").fallback(ServeDir::new("web/dist/index.html")));
+    // Serve static files
+    let static_files = ServeDir::new("web/dist");
 
     Router::new()
-        .merge(api_routes)
+        .merge(public_routes)
+        .merge(protected_routes)
         .fallback_service(static_files)
         .layer(CorsLayer::permissive())
         .with_state(state)
+}
+
+/// Auth middleware: verify JWT token on protected routes
+async fn auth_middleware(
+    headers: axum::http::HeaderMap,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
+    let auth_header = headers
+        .get("Authorization")
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.strip_prefix("Bearer "));
+
+    let token = match auth_header {
+        Some(t) => t,
+        None => {
+            let mut response = Response::new(Body::from("Unauthorized: missing token"));
+            *response.status_mut() = axum::http::StatusCode::UNAUTHORIZED;
+            return response;
+        }
+    };
+
+    if verify_token(token).is_err() {
+        let mut response = Response::new(Body::from("Unauthorized: invalid token"));
+        *response.status_mut() = axum::http::StatusCode::UNAUTHORIZED;
+        return response;
+    }
+
+    next.run(request).await
 }

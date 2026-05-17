@@ -1,13 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { useStore } from '../store';
+import { useMgrStore } from '@/stores/mgrStore';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Loader2, Eye } from 'lucide-react';
 
 function AgentList() {
-  const { agents, loading, fetchAgents, createAgent, updateAgent, deleteAgent } = useStore();
+  const agents = useMgrStore((s) => s.agents);
+  const fetchAgents = useMgrStore((s) => s.fetchAgents);
+  const createAgent = useMgrStore((s) => s.createAgent);
+  const updateAgent = useMgrStore((s) => s.updateAgent);
+  const deleteAgent = useMgrStore((s) => s.deleteAgent);
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
   const [showModal, setShowModal] = useState(false);
   const [formData, setFormData] = useState({
     name: '',
@@ -16,9 +23,20 @@ function AgentList() {
     config: ''
   });
 
-  useEffect(() => {
-    fetchAgents();
+  const load = useCallback(async () => {
+    try {
+      setError(null);
+      await fetchAgents();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
   }, [fetchAgents]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -41,6 +59,14 @@ function AgentList() {
     return (
       <div className="flex justify-center items-center h-64">
         <Loader2 className="h-8 w-8 animate-spin" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex justify-center items-center h-64">
+        <p className="text-destructive">{error}</p>
       </div>
     );
   }

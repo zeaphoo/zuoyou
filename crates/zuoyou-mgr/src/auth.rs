@@ -69,16 +69,15 @@ pub fn verify_token(token: &str) -> anyhow::Result<Claims> {
 }
 
 /// Save admin password to file
-pub fn save_admin_password(password: &str) -> anyhow::Result<()> {
-    let password_file = "admin_password.txt";
-    std::fs::write(password_file, format!("Admin password: {}\n", password))?;
+pub fn save_admin_password(password: &str, path: &std::path::Path) -> anyhow::Result<()> {
+    std::fs::write(path, format!("Admin password: {}\n", password))?;
     // Set restrictive permissions (readable only by owner)
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(password_file)?.permissions();
+        let mut perms = std::fs::metadata(path)?.permissions();
         perms.set_mode(0o600);
-        std::fs::set_permissions(password_file, perms)?;
+        std::fs::set_permissions(path, perms)?;
     }
     Ok(())
 }

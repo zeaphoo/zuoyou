@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { useStore } from '../store';
+import { useEffect, useState, useCallback } from 'react';
+import { useMgrStore } from '@/stores/mgrStore';
 import { Link } from 'react-router-dom';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -7,18 +7,40 @@ import { Button } from '@/components/ui/button';
 import { Loader2 } from 'lucide-react';
 
 function Dashboard() {
-  const { dashboard, loading, fetchDashboard } = useStore();
+  const dashboard = useMgrStore((s) => s.dashboard);
+  const fetchDashboard = useMgrStore((s) => s.fetchDashboard);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  const load = useCallback(async () => {
+    try {
+      setError(null);
+      await fetchDashboard();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [fetchDashboard]);
 
   useEffect(() => {
-    fetchDashboard();
-    const interval = setInterval(fetchDashboard, 30000); // Refresh every 30s
+    load();
+    const interval = setInterval(load, 30000);
     return () => clearInterval(interval);
-  }, [fetchDashboard]);
+  }, [load]);
 
   if (loading || !dashboard || !dashboard.agents || !dashboard.trading) {
     return (
       <div className="flex justify-center items-center h-64">
         <Loader2 className="h-8 w-8 animate-spin" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex justify-center items-center h-64">
+        <p className="text-destructive">{error}</p>
       </div>
     );
   }
