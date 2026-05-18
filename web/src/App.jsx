@@ -54,46 +54,48 @@ function Topbar() {
   };
 
   return (
-    <nav className="border-b bg-card">
+    <nav className="border-b bg-primary text-primary-foreground">
       <div className="container mx-auto px-4 h-10 flex items-center justify-between">
-        <Link to="/" className="flex items-center gap-2">
-          <img src="/zuoyou-logo.svg" alt="ZuoYou" className="h-6 w-auto" />
-          <span className="text-base font-bold text-primary">ZuoYou</span>
-        </Link>
-        <div className="flex items-center gap-1">
-          <Link to="/">
-            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs">Dashboard</Button>
+        <div className="flex items-center gap-3">
+          <Link to="/" className="flex items-center gap-2">
+            <img src="/zuoyou-logo.svg" alt="ZuoYou" className="h-6 w-auto" />
+            <span className="text-base font-bold">ZuoYou</span>
           </Link>
-          <Link to="/agents">
-            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs">Agents</Button>
-          </Link>
-          <Link to="/trades">
-            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs">Trades</Button>
-          </Link>
-          {user && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" className="ml-1 h-7 flex items-center gap-1.5 px-2">
-                  <Avatar className="h-5 w-5">
-                    <AvatarFallback className="text-[10px] font-medium bg-primary/10 text-primary">
-                      {user.username?.charAt(0).toUpperCase()}
-                    </AvatarFallback>
-                  </Avatar>
-                  <span className="text-xs">{user.username}</span>
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuLabel>
-                  {user.username} ({user.role})
-                </DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={handleLogout}>
-                  Logout
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+          <div className="flex items-center gap-1">
+            <Link to="/">
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-primary-foreground hover:bg-primary-foreground/20">Dashboard</Button>
+            </Link>
+            <Link to="/agents">
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-primary-foreground hover:bg-primary-foreground/20">Agents</Button>
+            </Link>
+            <Link to="/trades">
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-primary-foreground hover:bg-primary-foreground/20">Trades</Button>
+            </Link>
+          </div>
         </div>
+        {user && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" className="h-7 flex items-center gap-1.5 px-2 text-primary-foreground hover:bg-primary-foreground/20">
+                <Avatar className="h-5 w-5">
+                  <AvatarFallback className="text-[10px] font-medium bg-primary-foreground/20 text-primary-foreground">
+                    {user.username?.charAt(0).toUpperCase()}
+                  </AvatarFallback>
+                </Avatar>
+                <span className="text-xs">{user.username}</span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuLabel>
+                {user.username} ({user.role})
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={handleLogout}>
+                Logout
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </div>
     </nav>
   );
