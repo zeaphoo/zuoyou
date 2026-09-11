@@ -1,6 +1,7 @@
 pub mod interface;
 pub mod parameters;
 pub mod helper;
+pub mod talib;
 pub mod sample_strategy;
 pub mod resolver;
 pub mod updater;

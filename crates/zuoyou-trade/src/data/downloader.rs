@@ -813,7 +813,19 @@ impl DataDownloader {
     }
 
     /// Build the file path for OHLCV data.
-    fn get_ohlcv_filepath(
+    ///
+    /// **当前实现与 freqtrade 不一致（已在 oracle 测试中登记）**，对照
+    /// `IDataHandler._pair_data_filename`（`.links/freqtrade/.../idatahandler.py:294-311`）：
+    ///
+    /// | 维度 | freqtrade | 当前实现 |
+    /// |---|---|---|
+    /// | 目录 | 扁平 `{datadir}/{PAIR}-{tf}.{ext}` | 每对一个子目录 `{datadir}/{PAIR}/{PAIR}-{tf}.{ext}` |
+    /// | 月线 | `1M` → `1Mo` | 保持 `1M` |
+    /// | candle_type | 非现货 → `futures/` 子目录 + `-{ct}` 后缀 | 无 candle_type 参数，所有类型写同一文件 |
+    /// | 交易对字符 | `/ 空格 . @ $ + :` 全部替换为 `_` | 只替换 `/` |
+    ///
+    /// 见 `tests/oracle_data_files.rs`。
+    pub fn get_ohlcv_filepath(
         datadir: &PathBuf,
         pair: &str,
         timeframe: &str,
@@ -938,29 +950,26 @@ fn merge_ohlcv_data(mut existing: Vec<OHLCV>, mut new: Vec<OHLCV>) -> Vec<OHLCV>
     existing
 }
 
-/// Parse timeframe string to milliseconds.
+/// Parse timeframe string to **milliseconds**.
+///
+/// **权威实现在 [`crate::util::datetime::timeframe_to_millis`]**；本函数只是把
+/// `Option` 转成 `Result` 以兼容既有调用点，不再自行实现转换逻辑。
+///
+/// 历史 bug（本次修复）：本函数名叫 `timeframe_to_ms`，实现却返回**秒**
+/// （`num * 60`），污染了两个调用点：
+/// - `trades_to_ohlcv` 分桶：5m 的桶变成 5s，几乎每笔成交都会生成一根蜡烛
+/// - `add_startup_candles`：startup 窗口缩小 1000 倍，指标前置数据不足
+///
+/// 注意：**大小写敏感**（与 ccxt / freqtrade 一致）：`m` 是分钟、`M` 是月。
 pub fn timeframe_to_ms(timeframe: &str) -> Result<u64> {
-    let tf = timeframe.to_lowercase();
-    if tf.is_empty() {
-        return Err(ZuoyouError::Configuration("Empty timeframe".into()));
-    }
-
-    let (num_str, unit) = tf.split_at(tf.len() - 1);
-    let num: u64 = num_str.parse().map_err(|e| {
-        ZuoyouError::Configuration(format!("Invalid timeframe number '{}': {}", num_str, e))
-    })?;
-
-    match unit {
-        "s" => Ok(num),
-        "m" | "t" => Ok(num * 60),
-        "h" => Ok(num * 3600),
-        "d" => Ok(num * 86400),
-        "w" => Ok(num * 604800),
-        _ => Err(ZuoyouError::Configuration(format!(
-            "Unknown timeframe unit '{}'",
-            unit
-        ))),
-    }
+    crate::util::datetime::timeframe_to_millis(timeframe)
+        .and_then(|ms| u64::try_from(ms).ok())
+        .ok_or_else(|| {
+            ZuoyouError::Configuration(format!(
+                "Invalid timeframe '{}' (expected e.g. 1m/5m/1h/1d/1w/1M; case-sensitive)",
+                timeframe
+            ))
+        })
 }
 
 #[cfg(test)]
@@ -1107,5 +1116,56 @@ mod tests {
         assert!(until.unwrap() < 5000);
         assert!(since.is_some());
         assert!(since.unwrap() < until.unwrap());
+    }
+
+    /// 回归测试：`timeframe_to_ms` 必须返回**毫秒**。
+    ///
+    /// 修复前该函数返回**秒**，污染了两个调用点：
+    /// - `trades_to_ohlcv` 分桶（5m 桶变成 5s）
+    /// - `add_startup_candles`（窗口缩小 1000 倍）
+    #[test]
+    fn test_timeframe_to_ms_returns_milliseconds() {
+        assert_eq!(timeframe_to_ms("1s").unwrap(), 1_000);
+        assert_eq!(timeframe_to_ms("1m").unwrap(), 60_000);
+        assert_eq!(timeframe_to_ms("5m").unwrap(), 300_000);
+        assert_eq!(timeframe_to_ms("1h").unwrap(), 3_600_000);
+        assert_eq!(timeframe_to_ms("4h").unwrap(), 14_400_000);
+        assert_eq!(timeframe_to_ms("1d").unwrap(), 86_400_000);
+        assert_eq!(timeframe_to_ms("1w").unwrap(), 604_800_000);
+        assert_eq!(timeframe_to_ms("1M").unwrap(), 2_592_000_000);
+
+        // 大小写敏感：m 是分钟、M 是月（与 ccxt / freqtrade 一致）
+        assert_ne!(timeframe_to_ms("1m").unwrap(), timeframe_to_ms("1M").unwrap());
+
+        // 非法输入返回 Err（历史实现会在空串上整数下溢 panic）
+        for bad in ["", "m", "abc", "0m", "5x", "5", "1H"] {
+            assert!(timeframe_to_ms(bad).is_err(), "'{bad}' 应当被视为非法 timeframe");
+        }
+    }
+
+    /// 回归测试：trades→OHLCV 的分桶必须按毫秒周期切分。
+    #[test]
+    fn test_trades_bucketing_uses_millisecond_period() {
+        let tf_ms = timeframe_to_ms("5m").unwrap() as i64;
+        assert_eq!(tf_ms, 300_000, "5m 的周期必须是 300000ms");
+
+        let ts_a = 1_704_067_200_000_i64; // 2024-01-01 00:00:00 UTC
+        let ts_b = ts_a + 60_000; // 同一根蜡烛内（+1 分钟）
+        let ts_c = ts_a + 300_000; // 下一根蜡烛
+
+        let bucket = |ts: i64| (ts / tf_ms) * tf_ms;
+        assert_eq!(bucket(ts_a), bucket(ts_b), "同根蜡烛内的成交必须落在同一个桶");
+        assert_ne!(bucket(ts_a), bucket(ts_c), "跨根蜡烛必须落在不同的桶");
+
+        // 对照：若按「秒」误算（历史 bug），周期只有 300，+60s 就会跨桶
+        let buggy_tf_ms = 300_i64;
+        assert_ne!(
+            (ts_a / buggy_tf_ms) * buggy_tf_ms,
+            (ts_b / buggy_tf_ms) * buggy_tf_ms,
+            "该断言证明历史 bug 会把同一根 5m 蜡烛拆成多根"
+        );
+
+        // startup 窗口：100 根 5m = 8h20m，而不是 30 秒
+        assert_eq!(100 * tf_ms, 30_000_000);
     }
 }

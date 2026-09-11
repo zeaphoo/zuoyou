@@ -5,22 +5,18 @@
 use rust_decimal::Decimal;
 use crate::errors::{Result, ZuoyouError};
 
-/// Convert timeframe to milliseconds
+/// Convert timeframe to milliseconds.
+///
+/// 委托给权威实现 [`crate::util::datetime::timeframe_to_millis`]。
+///
+/// 历史 bug（本次修复）：原实现用 `timeframe.len() - 1` 且未判空，
+/// 传入空串会**整数下溢 panic**；同时缺少 `s`/`y` 单位。
 pub fn timeframe_to_millis(timeframe: &str) -> Result<u64> {
-    let (value, unit) = timeframe.split_at(timeframe.len() - 1);
-    let value: u64 = value.parse()
-        .map_err(|_| ZuoyouError::Configuration(format!("Invalid timeframe: {}", timeframe)))?;
-    
-    let multiplier = match unit {
-        "m" => 60_000,
-        "h" => 3_600_000,
-        "d" => 86_400_000,
-        "w" => 604_800_000,
-        "M" => 2_592_000_000, // Approximate
-        _ => return Err(ZuoyouError::Configuration(format!("Invalid timeframe unit: {}", unit))),
-    };
-    
-    Ok(value * multiplier)
+    crate::util::datetime::timeframe_to_millis(timeframe)
+        .and_then(|ms| u64::try_from(ms).ok())
+        .ok_or_else(|| {
+            ZuoyouError::Configuration(format!("Invalid timeframe: {}", timeframe))
+        })
 }
 
 /// Convert timeframe to minutes

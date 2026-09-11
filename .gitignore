@@ -49,3 +49,9 @@ zuoyou.db
 /.qoder/
 /tradebot/
 /.links/
+
+# 分析与实施文档（本地工作文档，按用户要求不进入版本库）
+/COMPARISON_SUMMARY.md
+/*_COMPARISON.md
+/ROADMAP.md
+/PROGRESS.md

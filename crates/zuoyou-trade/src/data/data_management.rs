@@ -8,6 +8,22 @@ use rust_decimal::Decimal;
 use std::collections::HashMap;
 use tracing::{debug, info};
 
+/// timeframe → 毫秒的统一入口（内部使用）。
+///
+/// 转换逻辑委托给权威实现 [`crate::util::datetime::timeframe_to_millis`]，
+/// 这里只保留本模块历史上的 `DataParse` 错误类型。
+///
+/// 修复点：本模块曾有 **3 份完全相同**的私有实现（`TradesToOhlcvConverter`、
+/// `GapDetector`、`DataQualityChecker` 各一份），且都会先 `to_lowercase()`
+/// 从而把 `1M`（月）误判为 1 分钟、并拒绝 `1w`。
+fn timeframe_to_ms_authoritative(timeframe: &str) -> Result<u64> {
+    crate::util::datetime::timeframe_to_millis(timeframe)
+        .and_then(|ms| u64::try_from(ms).ok())
+        .ok_or_else(|| {
+            ZuoyouError::DataParse(format!("Unsupported timeframe format: {}", timeframe))
+        })
+}
+
 /// Trade data structure
 #[derive(Debug, Clone)]
 pub struct TradeData {
@@ -162,25 +178,7 @@ impl TradesToOhlcvConverter {
     
     /// Convert timeframe string to milliseconds
     fn timeframe_to_ms(timeframe: &str) -> Result<u64> {
-        let tf = timeframe.to_lowercase();
-        if tf.ends_with('m') {
-            let minutes: u64 = tf.trim_end_matches('m')
-                .parse()
-                .map_err(|e| ZuoyouError::DataParse(format!("Invalid timeframe: {}", e)))?;
-            Ok(minutes * 60 * 1000)
-        } else if tf.ends_with('h') {
-            let hours: u64 = tf.trim_end_matches('h')
-                .parse()
-                .map_err(|e| ZuoyouError::DataParse(format!("Invalid timeframe: {}", e)))?;
-            Ok(hours * 60 * 60 * 1000)
-        } else if tf.ends_with('d') {
-            let days: u64 = tf.trim_end_matches('d')
-                .parse()
-                .map_err(|e| ZuoyouError::DataParse(format!("Invalid timeframe: {}", e)))?;
-            Ok(days * 24 * 60 * 60 * 1000)
-        } else {
-            Err(ZuoyouError::DataParse(format!("Unsupported timeframe format: {}", timeframe)))
-        }
+        timeframe_to_ms_authoritative(timeframe)
     }
 }
 
@@ -294,25 +292,7 @@ impl GapDetector {
     }
     
     fn timeframe_to_ms(timeframe: &str) -> Result<u64> {
-        let tf = timeframe.to_lowercase();
-        if tf.ends_with('m') {
-            let minutes: u64 = tf.trim_end_matches('m')
-                .parse()
-                .map_err(|e| ZuoyouError::DataParse(format!("Invalid timeframe: {}", e)))?;
-            Ok(minutes * 60 * 1000)
-        } else if tf.ends_with('h') {
-            let hours: u64 = tf.trim_end_matches('h')
-                .parse()
-                .map_err(|e| ZuoyouError::DataParse(format!("Invalid timeframe: {}", e)))?;
-            Ok(hours * 60 * 60 * 1000)
-        } else if tf.ends_with('d') {
-            let days: u64 = tf.trim_end_matches('d')
-                .parse()
-                .map_err(|e| ZuoyouError::DataParse(format!("Invalid timeframe: {}", e)))?;
-            Ok(days * 24 * 60 * 60 * 1000)
-        } else {
-            Err(ZuoyouError::DataParse(format!("Unsupported timeframe format: {}", timeframe)))
-        }
+        timeframe_to_ms_authoritative(timeframe)
     }
 }
 
@@ -430,25 +410,7 @@ impl DataQualityChecker {
     }
     
     fn timeframe_to_ms(timeframe: &str) -> Result<u64> {
-        let tf = timeframe.to_lowercase();
-        if tf.ends_with('m') {
-            let minutes: u64 = tf.trim_end_matches('m')
-                .parse()
-                .map_err(|e| ZuoyouError::DataParse(format!("Invalid timeframe: {}", e)))?;
-            Ok(minutes * 60 * 1000)
-        } else if tf.ends_with('h') {
-            let hours: u64 = tf.trim_end_matches('h')
-                .parse()
-                .map_err(|e| ZuoyouError::DataParse(format!("Invalid timeframe: {}", e)))?;
-            Ok(hours * 60 * 60 * 1000)
-        } else if tf.ends_with('d') {
-            let days: u64 = tf.trim_end_matches('d')
-                .parse()
-                .map_err(|e| ZuoyouError::DataParse(format!("Invalid timeframe: {}", e)))?;
-            Ok(days * 24 * 60 * 60 * 1000)
-        } else {
-            Err(ZuoyouError::DataParse(format!("Unsupported timeframe format: {}", timeframe)))
-        }
+        timeframe_to_ms_authoritative(timeframe)
     }
 }
 

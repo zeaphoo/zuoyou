@@ -1,0 +1,237 @@
+{
+  "_source": "freqtrade.exchange.exchange_utils_timeframe.timeframe_to_msecs / timeframe_to_minutes",
+  "_note": "由 scripts/oracle/gen_timeframe_fixture.py 生成；请勿手工编辑，改动请改脚本后重跑",
+  "cases": [
+    {
+      "input": "1s",
+      "ft_seconds": 1,
+      "ft_msecs": 1000,
+      "ft_error": null,
+      "ft_min_duration_ok": false
+    },
+    {
+      "input": "30s",
+      "ft_seconds": 30,
+      "ft_msecs": 30000,
+      "ft_error": null,
+      "ft_min_duration_ok": false
+    },
+    {
+      "input": "1m",
+      "ft_seconds": 60,
+      "ft_msecs": 60000,
+      "ft_error": null,
+      "ft_min_duration_ok": true
+    },
+    {
+      "input": "3m",
+      "ft_seconds": 180,
+      "ft_msecs": 180000,
+      "ft_error": null,
+      "ft_min_duration_ok": true
+    },
+    {
+      "input": "5m",
+      "ft_seconds": 300,
+      "ft_msecs": 300000,
+      "ft_error": null,
+      "ft_min_duration_ok": true
+    },
+    {
+      "input": "15m",
+      "ft_seconds": 900,
+      "ft_msecs": 900000,
+      "ft_error": null,
+      "ft_min_duration_ok": true
+    },
+    {
+      "input": "30m",
+      "ft_seconds": 1800,
+      "ft_msecs": 1800000,
+      "ft_error": null,
+      "ft_min_duration_ok": true
+    },
+    {
+      "input": "1h",
+      "ft_seconds": 3600,
+      "ft_msecs": 3600000,
+      "ft_error": null,
+      "ft_min_duration_ok": true
+    },
+    {
+      "input": "2h",
+      "ft_seconds": 7200,
+      "ft_msecs": 7200000,
+      "ft_error": null,
+      "ft_min_duration_ok": true
+    },
+    {
+      "input": "4h",
+      "ft_seconds": 14400,
+      "ft_msecs": 14400000,
+      "ft_error": null,
+      "ft_min_duration_ok": true
+    },
+    {
+      "input": "6h",
+      "ft_seconds": 21600,
+      "ft_msecs": 21600000,
+      "ft_error": null,
+      "ft_min_duration_ok": true
+    },
+    {
+      "input": "8h",
+      "ft_seconds": 28800,
+      "ft_msecs": 28800000,
+      "ft_error": null,
+      "ft_min_duration_ok": true
+    },
+    {
+      "input": "12h",
+      "ft_seconds": 43200,
+      "ft_msecs": 43200000,
+      "ft_error": null,
+      "ft_min_duration_ok": true
+    },
+    {
+      "input": "1d",
+      "ft_seconds": 86400,
+      "ft_msecs": 86400000,
+      "ft_error": null,
+      "ft_min_duration_ok": true
+    },
+    {
+      "input": "3d",
+      "ft_seconds": 259200,
+      "ft_msecs": 259200000,
+      "ft_error": null,
+      "ft_min_duration_ok": true
+    },
+    {
+      "input": "1w",
+      "ft_seconds": 604800,
+      "ft_msecs": 604800000,
+      "ft_error": null,
+      "ft_min_duration_ok": true
+    },
+    {
+      "input": "1M",
+      "ft_seconds": 2592000,
+      "ft_msecs": 2592000000,
+      "ft_error": null,
+      "ft_min_duration_ok": true
+    },
+    {
+      "input": "1y",
+      "ft_seconds": 31536000,
+      "ft_msecs": 31536000000,
+      "ft_error": null,
+      "ft_min_duration_ok": true
+    },
+    {
+      "input": "1H",
+      "ft_seconds": null,
+      "ft_msecs": null,
+      "ft_error": "NotSupported",
+      "ft_min_duration_ok": false
+    },
+    {
+      "input": "1D",
+      "ft_seconds": null,
+      "ft_msecs": null,
+      "ft_error": "NotSupported",
+      "ft_min_duration_ok": false
+    },
+    {
+      "input": "1W",
+      "ft_seconds": null,
+      "ft_msecs": null,
+      "ft_error": "NotSupported",
+      "ft_min_duration_ok": false
+    },
+    {
+      "input": "1Y",
+      "ft_seconds": null,
+      "ft_msecs": null,
+      "ft_error": "NotSupported",
+      "ft_min_duration_ok": false
+    },
+    {
+      "input": "1t",
+      "ft_seconds": null,
+      "ft_msecs": null,
+      "ft_error": "NotSupported",
+      "ft_min_duration_ok": false
+    },
+    {
+      "input": "",
+      "ft_seconds": null,
+      "ft_msecs": null,
+      "ft_error": "ValueError",
+      "ft_min_duration_ok": false
+    },
+    {
+      "input": "m",
+      "ft_seconds": null,
+      "ft_msecs": null,
+      "ft_error": "ValueError",
+      "ft_min_duration_ok": false
+    },
+    {
+      "input": "abc",
+      "ft_seconds": null,
+      "ft_msecs": null,
+      "ft_error": "ValueError",
+      "ft_min_duration_ok": false
+    },
+    {
+      "input": "5",
+      "ft_seconds": null,
+      "ft_msecs": null,
+      "ft_error": "ValueError",
+      "ft_min_duration_ok": false
+    },
+    {
+      "input": "5x",
+      "ft_seconds": null,
+      "ft_msecs": null,
+      "ft_error": "NotSupported",
+      "ft_min_duration_ok": false
+    },
+    {
+      "input": "0m",
+      "ft_seconds": 0,
+      "ft_msecs": 0,
+      "ft_error": null,
+      "ft_min_duration_ok": false
+    },
+    {
+      "input": "-5m",
+      "ft_seconds": -300,
+      "ft_msecs": -300000,
+      "ft_error": null,
+      "ft_min_duration_ok": false
+    },
+    {
+      "input": "1.5m",
+      "ft_seconds": null,
+      "ft_msecs": null,
+      "ft_error": "ValueError",
+      "ft_min_duration_ok": false
+    },
+    {
+      "input": " 5m",
+      "ft_seconds": 300,
+      "ft_msecs": 300000,
+      "ft_error": null,
+      "ft_min_duration_ok": true
+    },
+    {
+      "input": "5m ",
+      "ft_seconds": null,
+      "ft_msecs": null,
+      "ft_error": "ValueError",
+      "ft_min_duration_ok": false
+    }
+  ]
+}

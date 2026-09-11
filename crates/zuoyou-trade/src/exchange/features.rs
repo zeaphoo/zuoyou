@@ -325,25 +325,18 @@ impl ExchangeValidator {
         &self.features
     }
 
-    /// Parse timeframe string to minutes
+    /// Parse timeframe string to minutes.
+    ///
+    /// 委托给权威实现 [`crate::util::datetime::timeframe_to_millis`]。
+    ///
+    /// 历史实现的问题：先 `to_lowercase()` 导致 `1M`（月）被当成 1 分钟、
+    /// 并错误接受 `1H`/`1D`/`1W`；多处 `unwrap_or(1)` 把非法输入静默当成 1 分钟。
     fn parse_timeframe_minutes(&self, timeframe: &str) -> Result<u64> {
-        let tf = timeframe.to_lowercase();
-
-        if tf.ends_with('s') {
-            // Seconds - convert to minutes (will be < 1 for any value < 60s)
-            let secs = tf.trim_end_matches('s').parse::<u64>().unwrap_or(0);
-            Ok(secs / 60) // Returns 0 for any value < 60s
-        } else if tf.ends_with('m') {
-            Ok(tf.trim_end_matches('m').parse::<u64>().unwrap_or(1))
-        } else if tf.ends_with('h') {
-            Ok(tf.trim_end_matches('h').parse::<u64>().unwrap_or(1) * 60)
-        } else if tf.ends_with('d') {
-            Ok(tf.trim_end_matches('d').parse::<u64>().unwrap_or(1) * 1440)
-        } else if tf.ends_with('w') {
-            Ok(tf.trim_end_matches('w').parse::<u64>().unwrap_or(1) * 10080)
-        } else {
-            Ok(timeframe.parse::<u64>().unwrap_or(1))
-        }
+        crate::util::datetime::timeframe_to_millis(timeframe)
+            .map(|ms| (ms / 60_000) as u64)
+            .ok_or_else(|| {
+                ZuoyouError::Configuration(format!("Invalid timeframe: {}", timeframe))
+            })
     }
 }
 

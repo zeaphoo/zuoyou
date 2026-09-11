@@ -510,23 +510,20 @@ impl Exchange for CcxtAdapter {
     }
     
     fn timeframe_to_millis(&self, timeframe: &str) -> u64 {
-        match timeframe {
-            "1m" => 60_000,
-            "3m" => 180_000,
-            "5m" => 300_000,
-            "15m" => 900_000,
-            "30m" => 1_800_000,
-            "1h" => 3_600_000,
-            "2h" => 7_200_000,
-            "4h" => 14_400_000,
-            "6h" => 21_600_000,
-            "8h" => 28_800_000,
-            "12h" => 43_200_000,
-            "1d" => 86_400_000,
-            "3d" => 259_200_000,
-            "1w" => 604_800_000,
-            "1M" => 2_592_000_000,
-            _ => 300_000,
+        // 委托权威实现（`util::datetime::timeframe_to_millis`）。
+        //
+        // 历史实现是一张硬编码表 + 静默回退 5m，会把 `10m`、`2d`、`45m` 这类
+        // 合法但未列出的 timeframe **悄悄当成 5m**。现在合法值一律精确计算，
+        // 只有真正非法的输入才回退，并且会留下告警。
+        match crate::util::datetime::timeframe_to_millis(timeframe) {
+            Some(ms) if ms > 0 => ms as u64,
+            _ => {
+                tracing::warn!(
+                    "Unknown timeframe '{}' in timeframe_to_millis, falling back to 5m",
+                    timeframe
+                );
+                300_000
+            }
         }
     }
     
@@ -699,21 +696,12 @@ impl Exchange for CcxtAdapter {
     }
     
     fn timeframe_to_minutes(&self, timeframe: &str) -> u64 {
-        // Parse timeframe string
-        let tf = timeframe.to_lowercase();
-        
-        if tf.ends_with('m') {
-            tf.trim_end_matches('m').parse::<u64>().unwrap_or(1)
-        } else if tf.ends_with('h') {
-            tf.trim_end_matches('h').parse::<u64>().unwrap_or(1) * 60
-        } else if tf.ends_with('d') {
-            tf.trim_end_matches('d').parse::<u64>().unwrap_or(1) * 1440
-        } else if tf.ends_with('w') {
-            tf.trim_end_matches('w').parse::<u64>().unwrap_or(1) * 10080
-        } else {
-            // Assume minutes if no suffix
-            timeframe.parse::<u64>().unwrap_or(1)
-        }
+        // 委托权威实现，避免出现第 5 份 timeframe 解析逻辑。
+        //
+        // 历史实现的三个问题：先 `to_lowercase()` 导致 `1M`（月）被当成 1 分钟；
+        // `1s` 之类无匹配单位时回落成裸数字解析失败后**静默返回 1**；
+        // 各处 `unwrap_or(1)` 把非法输入悄悄当成 1 分钟。
+        self.timeframe_to_millis(timeframe) / 60_000
     }
     
     fn timeframe_to_next_date(&self, timeframe: &str, date: Option<DateTime<Utc>>) -> DateTime<Utc> {

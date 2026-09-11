@@ -21,6 +21,38 @@ use parquet::arrow::ArrowWriter;
 use parquet::basic::Compression;
 use parquet::file::properties::WriterProperties;
 
+/// Decimal → JSON 数值。
+///
+/// freqtrade 的 JSON 数据文件是 `[[ts_ms, open, high, low, close, volume], ...]`
+/// 的**数值**数组；而 `Decimal` 的 serde 默认会序列化成字符串，因此这里显式转 f64。
+fn decimal_to_json_number(value: Decimal) -> serde_json::Value {
+    match value.to_f64().and_then(serde_json::Number::from_f64) {
+        Some(n) => serde_json::Value::Number(n),
+        // NaN/Inf 无法表示为 JSON 数值，退化为字符串以免丢数据
+        None => serde_json::Value::String(value.to_string()),
+    }
+}
+
+/// JSON 数值/字符串 → Decimal（两种写法都要能读）。
+///
+/// - freqtrade 生成的是数值：`42283.58`
+/// - zuoyou 历史版本生成的是字符串：`"42283.58"`
+///
+/// 此前 `load_json` 只做 `as_str()`，导致读取 freqtrade 的数据文件时
+/// **所有价格/数量静默变成 0**。
+fn json_value_to_decimal(value: &serde_json::Value) -> Option<Decimal> {
+    match value {
+        serde_json::Value::Number(n) => {
+            let raw = n.to_string();
+            raw.parse::<Decimal>()
+                .ok()
+                .or_else(|| Decimal::from_scientific(&raw).ok())
+        }
+        serde_json::Value::String(s) => s.parse::<Decimal>().ok(),
+        _ => None,
+    }
+}
+
 /// Supported data formats
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum DataFormat {
@@ -99,27 +131,29 @@ impl DataFormatHandler {
         }
     }
 
-    /// Save as JSON (existing format)
+    /// Save as JSON.
+    ///
+    /// 与 freqtrade `JsonDataHandler.ohlcv_store` 对齐：`orient="values"` 的**数值**数组
+    /// `[[ts_ms, open, high, low, close, volume], ...]`，无缩进的紧凑输出。
     fn save_json(data: &[OHLCV], filepath: &Path) -> Result<()> {
         let file = File::create(filepath)?;
         let writer = BufWriter::new(file);
-        
-        // Convert to array format for compatibility
-        let json_data: Vec<Vec<serde_json::Value>> = data
+
+        let json_data: Vec<[serde_json::Value; 6]> = data
             .iter()
             .map(|candle| {
-                vec![
+                [
                     serde_json::json!(candle.timestamp),
-                    serde_json::json!(candle.open.to_string()),
-                    serde_json::json!(candle.high.to_string()),
-                    serde_json::json!(candle.low.to_string()),
-                    serde_json::json!(candle.close.to_string()),
-                    serde_json::json!(candle.volume.to_string()),
+                    decimal_to_json_number(candle.open),
+                    decimal_to_json_number(candle.high),
+                    decimal_to_json_number(candle.low),
+                    decimal_to_json_number(candle.close),
+                    decimal_to_json_number(candle.volume),
                 ]
             })
             .collect();
-        
-        serde_json::to_writer_pretty(writer, &json_data)?;
+
+        serde_json::to_writer(writer, &json_data)?;
         Ok(())
     }
 
@@ -134,34 +168,28 @@ impl DataFormatHandler {
         for (idx, item) in raw_data.iter().enumerate() {
             if let Some(arr) = item.as_array()
                 && arr.len() >= 6 {
-                    let timestamp = arr[0].as_i64().ok_or_else(|| {
-                        ZuoyouError::Configuration(format!("Invalid timestamp at index {}", idx))
-                    })?;
-                    
-                    let open = arr[1].as_str().unwrap_or("0")
-                        .parse::<Decimal>().map_err(|e| {
-                            ZuoyouError::Configuration(format!("Invalid open at {}: {}", idx, e))
+                    // 时间戳容错：freqtrade 写整数毫秒，但也接受字符串写法
+                    let timestamp = arr[0]
+                        .as_i64()
+                        .or_else(|| arr[0].as_str().and_then(|s| s.parse::<i64>().ok()))
+                        .ok_or_else(|| {
+                            ZuoyouError::Configuration(format!("Invalid timestamp at index {}", idx))
                         })?;
-                    
-                    let high = arr[2].as_str().unwrap_or("0")
-                        .parse::<Decimal>().map_err(|e| {
-                            ZuoyouError::Configuration(format!("Invalid high at {}: {}", idx, e))
-                        })?;
-                    
-                    let low = arr[3].as_str().unwrap_or("0")
-                        .parse::<Decimal>().map_err(|e| {
-                            ZuoyouError::Configuration(format!("Invalid low at {}: {}", idx, e))
-                        })?;
-                    
-                    let close = arr[4].as_str().unwrap_or("0")
-                        .parse::<Decimal>().map_err(|e| {
-                            ZuoyouError::Configuration(format!("Invalid close at {}: {}", idx, e))
-                        })?;
-                    
-                    let volume = arr[5].as_str().unwrap_or("0")
-                        .parse::<Decimal>().map_err(|e| {
-                            ZuoyouError::Configuration(format!("Invalid volume at {}: {}", idx, e))
-                        })?;
+
+                    let field = |i: usize, name: &str| -> Result<Decimal> {
+                        json_value_to_decimal(&arr[i]).ok_or_else(|| {
+                            ZuoyouError::Configuration(format!(
+                                "Invalid {} at index {}: {}",
+                                name, idx, arr[i]
+                            ))
+                        })
+                    };
+
+                    let open = field(1, "open")?;
+                    let high = field(2, "high")?;
+                    let low = field(3, "low")?;
+                    let close = field(4, "close")?;
+                    let volume = field(5, "volume")?;
                     
                     let datetime = chrono::DateTime::from_timestamp_millis(timestamp)
                         .map(|dt| dt.to_rfc3339())
@@ -525,4 +553,133 @@ pub fn detect_format(filepath: &Path) -> Result<DataFormat> {
         .ok_or_else(|| ZuoyouError::Configuration("File has no extension".to_string()))?;
     
     DataFormat::from_str(extension)
+}
+
+#[cfg(test)]
+mod json_compat_tests {
+    use super::*;
+    use rust_decimal_macros::dec;
+
+    fn candle(timestamp: i64, open: Decimal, high: Decimal, low: Decimal, close: Decimal, volume: Decimal) -> OHLCV {
+        OHLCV {
+            timestamp,
+            datetime: String::new(),
+            open,
+            high,
+            low,
+            close,
+            volume,
+            enter_signal: 0,
+            exit_signal: 0,
+            enter_tag: None,
+            exit_tag: None,
+        }
+    }
+
+    fn temp_path(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(name)
+    }
+
+    /// 读取 freqtrade 生成的**数值**数组 JSON。
+    /// 回归点：修复前 `load_json` 只用 `as_str()`，会把所有价格静默读成 0。
+    #[test]
+    fn loads_freqtrade_numeric_json() {
+        let path = temp_path("zuoyou_test_freqtrade_numeric.json");
+        std::fs::write(
+            &path,
+            concat!(
+                r"[[1704067200000,42283.58,42554.57,42261.02,42475.23,1271.68108],",
+                r"[1704070800000,42475.23,42775.0,42431.65,42613.56,1196.37856]]"
+            ),
+        )
+        .unwrap();
+
+        let data = DataFormatHandler::load_data(&path, &DataFormat::Json).unwrap();
+        assert_eq!(data.len(), 2);
+        assert_eq!(data[0].timestamp, 1_704_067_200_000);
+        assert_eq!(data[0].open, dec!(42283.58), "价格不得为 0");
+        assert_eq!(data[0].high, dec!(42554.57));
+        assert_eq!(data[0].low, dec!(42261.02));
+        assert_eq!(data[0].close, dec!(42475.23));
+        assert_ne!(data[0].volume, Decimal::ZERO, "成交量不得为 0");
+        assert_eq!(data[1].close, dec!(42613.56));
+        // datetime 由毫秒时间戳派生
+        assert!(!data[0].datetime.is_empty());
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 写出的文件必须是**数值**数组（与 freqtrade `orient="values"` 对齐），不能带引号。
+    #[test]
+    fn saves_numeric_json_matching_freqtrade() {
+        let path = temp_path("zuoyou_test_save_numeric.json");
+        let data = vec![candle(
+            1_704_067_200_000,
+            dec!(42283.58),
+            dec!(42554.57),
+            dec!(42261.02),
+            dec!(42475.23),
+            dec!(1271.68108),
+        )];
+
+        DataFormatHandler::save_data(&data, &path, &DataFormat::Json).unwrap();
+
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !raw.contains('"'),
+            "JSON 数据文件必须是数值数组，不应出现字符串引号: {raw}"
+        );
+        assert!(
+            raw.starts_with("[[1704067200000,42283.58,42554.57,42261.02,42475.23,1271.68108]]"),
+            "格式与 freqtrade 不一致: {raw}"
+        );
+
+        // 往返一致
+        let back = DataFormatHandler::load_data(&path, &DataFormat::Json).unwrap();
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].open, data[0].open);
+        assert_eq!(back[0].volume, data[0].volume);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 旧版 zuoyou 写出的**字符串**格式仍要能读（向后兼容）。
+    #[test]
+    fn loads_legacy_string_json() {
+        let path = temp_path("zuoyou_test_legacy_string.json");
+        std::fs::write(
+            &path,
+            r#"[[1704067200000,"42283.58","42554.57","42261.02","42475.23","1271.68108"]]"#,
+        )
+        .unwrap();
+
+        let data = DataFormatHandler::load_data(&path, &DataFormat::Json).unwrap();
+        assert_eq!(data.len(), 1);
+        assert_eq!(data[0].open, dec!(42283.58));
+        assert_eq!(data[0].volume, dec!(1271.68108));
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 端到端：直接读仓库里那个 freqtrade 生成的真实数据文件。
+    /// 修复前这个文件里的价格会被全部读成 0。
+    #[test]
+    fn loads_repo_sample_data_file() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../data/binance/BTC_USDT-1h.json");
+        if !path.exists() {
+            eprintln!("跳过：样本数据文件不存在 ({})", path.display());
+            return;
+        }
+
+        let data = DataFormatHandler::load_data(&path, &DataFormat::Json).unwrap();
+        assert!(!data.is_empty(), "样本文件不应为空");
+
+        // 首根蜡烛：[[1704067200000,42283.58,...]]
+        assert_eq!(data[0].timestamp, 1_704_067_200_000);
+        assert_eq!(data[0].open, dec!(42283.58));
+        assert_ne!(data[0].open, Decimal::ZERO, "价格被读成 0 说明格式兼容性回归");
+        assert!(data.iter().all(|c| c.open > Decimal::ZERO), "所有开盘价都应大于 0");
+        assert!(data.iter().all(|c| c.volume > Decimal::ZERO), "所有成交量都应大于 0");
+    }
 }

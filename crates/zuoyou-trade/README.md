@@ -51,6 +51,26 @@ zuoyou-trade/
 
 - Rust 1.75+ (Edition 2024)
 - SQLite 3.x
+- **TA-Lib 0.6.x（C 库，必需）**
+
+技术指标**直接绑定 TA-Lib 的 C 实现**（`src/strategy/talib.rs`），因为 freqtrade 的策略
+底层就是它（官方模板策略：`import talib.abstract as ta`）。这样指标与 freqtrade 是
+**逐位一致**的，而不是靠公式近似。因此 TA-Lib 与 SQLite 一样是构建前提。
+
+安装（安装到用户前缀，无需 root）：
+
+```bash
+curl -sSL -o ta-lib-src.tar.gz \
+  https://github.com/ta-lib/ta-lib/releases/download/v0.6.4/ta-lib-0.6.4-src.tar.gz
+tar xzf ta-lib-src.tar.gz && cd ta-lib-0.6.4
+./configure --prefix=$HOME/.local && make -j"$(nproc)" && make install
+```
+
+`build.rs` 按以下顺序查找：`$TA_LIB_PATH` → `$HOME/.local` → `/usr/local` → `/usr`
+（若系统已 `apt install ta-lib` 则无需额外设置）。未找到时构建会给出安装提示并终止。
+链接时会写入 rpath，因此非系统前缀（如 `~/.local/lib`）在运行时也能解析。
+
+指标对齐由 `tests/oracle_indicators.rs` 强制保证（与 talib 逐点比对，容差 1e-6）。
 
 ### Installation
 

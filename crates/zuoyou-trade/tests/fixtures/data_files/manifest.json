@@ -1,0 +1,185 @@
+{
+  "_source": "freqtrade IDataHandler(_pair_data_filename/_pair_trades_filename/timeframe_to_file) + 各 datahandler.ohlcv_store",
+  "_note": "由 scripts/oracle/gen_data_files_fixture.py 生成；请勿手工编辑",
+  "ohlcv": [
+    {
+      "ts_ms": 1700000000000,
+      "open": 100.0,
+      "high": 101.0,
+      "low": 99.0,
+      "close": 100.5,
+      "volume": 10.0
+    },
+    {
+      "ts_ms": 1700000060000,
+      "open": 101.0,
+      "high": 102.0,
+      "low": 100.0,
+      "close": 101.5,
+      "volume": 10.0
+    },
+    {
+      "ts_ms": 1700000120000,
+      "open": 102.0,
+      "high": 103.0,
+      "low": 101.0,
+      "close": 102.5,
+      "volume": 10.0
+    },
+    {
+      "ts_ms": 1700000180000,
+      "open": 103.0,
+      "high": 104.0,
+      "low": 102.0,
+      "close": 103.5,
+      "volume": 10.0
+    },
+    {
+      "ts_ms": 1700000240000,
+      "open": 104.0,
+      "high": 105.0,
+      "low": 103.0,
+      "close": 104.5,
+      "volume": 10.0
+    }
+  ],
+  "naming_matrix": [
+    {
+      "pair": "BTC/USDT",
+      "timeframe": "1m",
+      "candle_type": "spot",
+      "candle_type_value": "spot",
+      "pair_to_filename": "BTC_USDT",
+      "timeframe_to_file": "1m",
+      "path": "user_data/data/binance/BTC_USDT-1m.json"
+    },
+    {
+      "pair": "BTC/USDT",
+      "timeframe": "5m",
+      "candle_type": "spot",
+      "candle_type_value": "spot",
+      "pair_to_filename": "BTC_USDT",
+      "timeframe_to_file": "5m",
+      "path": "user_data/data/binance/BTC_USDT-5m.json"
+    },
+    {
+      "pair": "BTC/USDT",
+      "timeframe": "1h",
+      "candle_type": "spot",
+      "candle_type_value": "spot",
+      "pair_to_filename": "BTC_USDT",
+      "timeframe_to_file": "1h",
+      "path": "user_data/data/binance/BTC_USDT-1h.json"
+    },
+    {
+      "pair": "BTC/USDT",
+      "timeframe": "1M",
+      "candle_type": "spot",
+      "candle_type_value": "spot",
+      "pair_to_filename": "BTC_USDT",
+      "timeframe_to_file": "1Mo",
+      "path": "user_data/data/binance/BTC_USDT-1Mo.json"
+    },
+    {
+      "pair": "BTC/USDT:USDT",
+      "timeframe": "5m",
+      "candle_type": "spot",
+      "candle_type_value": "spot",
+      "pair_to_filename": "BTC_USDT_USDT",
+      "timeframe_to_file": "5m",
+      "path": "user_data/data/binance/BTC_USDT_USDT-5m.json"
+    },
+    {
+      "pair": "BTC/USDT:USDT",
+      "timeframe": "5m",
+      "candle_type": "futures",
+      "candle_type_value": "futures",
+      "pair_to_filename": "BTC_USDT_USDT",
+      "timeframe_to_file": "5m",
+      "path": "user_data/data/binance/futures/BTC_USDT_USDT-5m-futures.json"
+    },
+    {
+      "pair": "BTC/USDT:USDT",
+      "timeframe": "5m",
+      "candle_type": "mark",
+      "candle_type_value": "mark",
+      "pair_to_filename": "BTC_USDT_USDT",
+      "timeframe_to_file": "5m",
+      "path": "user_data/data/binance/futures/BTC_USDT_USDT-5m-mark.json"
+    },
+    {
+      "pair": "BTC/USDT:USDT",
+      "timeframe": "5m",
+      "candle_type": "index",
+      "candle_type_value": "index",
+      "pair_to_filename": "BTC_USDT_USDT",
+      "timeframe_to_file": "5m",
+      "path": "user_data/data/binance/futures/BTC_USDT_USDT-5m-index.json"
+    },
+    {
+      "pair": "BTC/USDT:USDT",
+      "timeframe": "5m",
+      "candle_type": "premiumIndex",
+      "candle_type_value": "premiumIndex",
+      "pair_to_filename": "BTC_USDT_USDT",
+      "timeframe_to_file": "5m",
+      "path": "user_data/data/binance/futures/BTC_USDT_USDT-5m-premiumIndex.json"
+    },
+    {
+      "pair": "BTC/USDT:USDT",
+      "timeframe": "5m",
+      "candle_type": "funding_rate",
+      "candle_type_value": "funding_rate",
+      "pair_to_filename": "BTC_USDT_USDT",
+      "timeframe_to_file": "5m",
+      "path": "user_data/data/binance/futures/BTC_USDT_USDT-5m-funding_rate.json"
+    }
+  ],
+  "trades_naming": [
+    {
+      "trading_mode": "spot",
+      "path": "user_data/data/binance/BTC_USDT_USDT-trades.json"
+    },
+    {
+      "trading_mode": "futures",
+      "path": "user_data/data/binance/futures/BTC_USDT_USDT-trades.json"
+    }
+  ],
+  "written_files": [
+    {
+      "format": "json",
+      "path": "/home/ubuntu/workspace/zuoyou/crates/zuoyou-trade/tests/fixtures/data_files/json/BTC_USDT-5m.json",
+      "filename": "BTC_USDT-5m.json",
+      "size": 225,
+      "columns": null
+    },
+    {
+      "format": "jsongz",
+      "path": "/home/ubuntu/workspace/zuoyou/crates/zuoyou-trade/tests/fixtures/data_files/jsongz/BTC_USDT-5m.json.gz",
+      "filename": "BTC_USDT-5m.json.gz",
+      "size": 117,
+      "columns": null
+    },
+    {
+      "format": "feather",
+      "path": "/home/ubuntu/workspace/zuoyou/crates/zuoyou-trade/tests/fixtures/data_files/feather/BTC_USDT-5m.feather",
+      "filename": "BTC_USDT-5m.feather",
+      "size": 3714,
+      "columns": null
+    },
+    {
+      "format": "parquet",
+      "path": "/home/ubuntu/workspace/zuoyou/crates/zuoyou-trade/tests/fixtures/data_files/parquet/BTC_USDT-5m.parquet",
+      "filename": "BTC_USDT-5m.parquet",
+      "size": 4532,
+      "columns": [
+        "date",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume"
+      ]
+    }
+  ]
+}

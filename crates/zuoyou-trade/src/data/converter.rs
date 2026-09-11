@@ -237,18 +237,30 @@ impl DataConverter {
         })
     }
     
-    /// Parse decimal from JSON value
+    /// Parse decimal from JSON value.
+    ///
+    /// **数值优先按文本解析**（`serde_json::Number::to_string()` 给出原始写法，
+    /// 如 `42283.58` → `Decimal` 精确值），只有在文本无法解析（例如指数写法
+    /// `1e-7`）时才回落到 `as_f64()`——后者会带入 f64 的表示误差。
+    ///
+    /// 这样与 `data::formats::json_value_to_decimal` 的口径一致：
+    /// 两条 JSON 解析路径都给出精确结果。
     fn parse_decimal(value: &serde_json::Value) -> Result<Decimal> {
-        if let Some(num) = value.as_f64() {
-            Decimal::from_f64_retain(num).ok_or_else(|| {
-                ZuoyouError::DataParse("Cannot convert to Decimal".to_string())
-            })
-        } else if let Some(str) = value.as_str() {
-            str.parse().map_err(|e| {
+        match value {
+            serde_json::Value::Number(num) => {
+                let raw = num.to_string();
+                raw.parse::<Decimal>()
+                    .ok()
+                    .or_else(|| Decimal::from_scientific(&raw).ok())
+                    .or_else(|| Decimal::from_f64_retain(num.as_f64()?))
+                    .ok_or_else(|| {
+                        ZuoyouError::DataParse(format!("Cannot convert to Decimal: {}", raw))
+                    })
+            }
+            serde_json::Value::String(s) => s.parse().map_err(|e| {
                 ZuoyouError::DataParse(format!("Invalid decimal: {}", e))
-            })
-        } else {
-            Err(ZuoyouError::DataParse("Invalid numeric value".to_string()))
+            }),
+            _ => Err(ZuoyouError::DataParse("Invalid numeric value".to_string())),
         }
     }
     

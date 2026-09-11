@@ -42,8 +42,12 @@ pub trait IStrategyParameter: Send + Sync {
 /// 
 /// Usage:
 /// ```
+/// use zuoyou_trade::strategy::parameters::IntParameter;
+///
 /// let param = IntParameter::new("buy_rsi", 20, 80, 30);
+/// assert_eq!(param.default, 30);
 /// let param = IntParameter::with_space("buy_rsi", 20, 80, 30, "buy");
+/// assert_eq!(param.name, "buy_rsi");
 /// ```
 pub struct IntParameter {
     pub name: String,
@@ -140,7 +144,10 @@ impl IStrategyParameter for IntParameter {
 /// 
 /// Usage:
 /// ```
+/// use zuoyou_trade::strategy::parameters::DecimalParameter;
+///
 /// let param = DecimalParameter::new("stoploss", -0.35, -0.02, 3, -0.10);
+/// assert_eq!(param.decimals, 3);
 /// ```
 pub struct DecimalParameter {
     pub name: String,
@@ -322,7 +329,10 @@ impl IStrategyParameter for RealParameter {
 /// 
 /// Usage:
 /// ```
+/// use zuoyou_trade::strategy::parameters::CategoricalParameter;
+///
 /// let param = CategoricalParameter::new("buy_strategy", vec!["ema", "sma", "rsi"], "ema");
+/// assert_eq!(param.categories.len(), 3);
 /// ```
 pub struct CategoricalParameter {
     pub name: String,

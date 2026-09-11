@@ -18,7 +18,8 @@ use tempfile::TempDir;
 use zuoyou_trade::cli::commands::run_download_data;
 use zuoyou_trade::cli::DownloadDataArgs;
 use zuoyou_trade::config::ConfigBuilder;
-use zuoyou_trade::data::downloader::{DataConverter, DataDownloader, DownloadConfig};
+use zuoyou_trade::data::converter::DataConverter;
+use zuoyou_trade::data::downloader::{DataDownloader, DownloadConfig};
 use zuoyou_trade::data::{DataFormat, DataFormatHandler};
 use zuoyou_trade::errors::ZuoyouError;
 use zuoyou_trade::exchange::OHLCV;
@@ -87,6 +88,9 @@ fn download_config_can_be_built_and_serialised() {
         candle_types: vec!["spot".into()],
         max_concurrent_downloads: Some(3),
         prepend: false,
+        // 新增字段（new_pairs_days / download_trades）用默认值补齐，
+        // 避免每次结构体加字段都要改测试。
+        ..DownloadConfig::default()
     };
 
     // Round-trip through JSON to ensure the config type is fully serde-compatible
@@ -405,49 +409,56 @@ fn prepend_merges_existing_data_without_duplicates() {
 
 // --- DataConverter --------------------------------------------------------
 
-/// Helper: write OHLCV data in the struct-JSON layout that
-/// `DataConverter::convert_format` currently consumes (serde-derived
-/// `Vec<OHLCV>` representation — distinct from the CCXT array layout
-/// used by `DataFormatHandler::save_json`).
-fn write_struct_json(path: &std::path::Path, data: &[OHLCV]) {
-    let json = serde_json::to_string(data).unwrap();
-    std::fs::write(path, json).unwrap();
-}
-
+/// `DataConverter::save_to_json` / `load_from_json` 往返必须保真。
 #[test]
-fn data_converter_json_to_json_preserves_content() {
-    let tmp = TempDir::new().expect("tmp");
-    let in_path = tmp.path().join("BTC_USDT-1m.json");
-
-    let input = make_candles(1_700_000_000_000, 4);
-    write_struct_json(&in_path, &input);
-
-    DataConverter::convert_format(&in_path, "json", false).expect("convert");
-
-    // convert_format writes to `<input>.json` (same file in this case);
-    // re-loading as struct-JSON must succeed and preserve the length.
-    let out_path = in_path.with_extension("json");
-    assert!(out_path.exists());
-    let raw = std::fs::read_to_string(&out_path).unwrap();
-    let loaded: Vec<OHLCV> = serde_json::from_str(&raw).unwrap();
-    assert_eq!(loaded.len(), input.len());
-}
-
-#[test]
-fn data_converter_rejects_unsupported_output_format() {
+fn data_converter_json_round_trip_preserves_content() {
     let tmp = TempDir::new().expect("tmp");
     let path = tmp.path().join("BTC_USDT-1m.json");
 
-    let input = make_candles(1_700_000_000_000, 2);
-    write_struct_json(&path, &input);
+    let input = make_candles(1_700_000_000_000, 4);
+    DataConverter::save_to_json(&input, path.to_str().unwrap()).expect("save json");
+    let loaded = DataConverter::load_from_json(path.to_str().unwrap()).expect("load json");
 
-    let err = DataConverter::convert_format(&path, "parquet", false).unwrap_err();
-    match err {
-        ZuoyouError::Configuration(msg) => {
-            assert!(msg.to_lowercase().contains("unsupported"));
-        }
-        other => panic!("expected Configuration error, got {:?}", other),
+    assert_eq!(loaded.len(), input.len());
+    for (a, b) in input.iter().zip(loaded.iter()) {
+        assert_eq!(a.timestamp, b.timestamp);
+        assert_eq!(a.open, b.open);
+        assert_eq!(a.high, b.high);
+        assert_eq!(a.low, b.low);
+        assert_eq!(a.close, b.close);
+        assert_eq!(a.volume, b.volume);
     }
+}
+
+/// `DataConverter::from_ccxt_array` 必须能解析 freqtrade 风格的**数值**数组，
+/// 且 Decimal 走精确文本解析（不得经由 f64 引入误差）。
+#[test]
+fn data_converter_parses_freqtrade_numeric_array_exactly() {
+    let raw: Vec<serde_json::Value> =
+        serde_json::from_str(r#"[[1704067200000,42283.58,42554.57,42261.02,42475.23,1271.68108]]"#)
+            .unwrap();
+
+    let out = DataConverter::from_ccxt_array(&raw).expect("convert");
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].timestamp, 1_704_067_200_000);
+    assert_eq!(out[0].open, dec!(42283.58), "数值应精确解析，不应为 0 或带 f64 误差");
+    assert_eq!(out[0].high, dec!(42554.57));
+    assert_eq!(out[0].low, dec!(42261.02));
+    assert_eq!(out[0].close, dec!(42475.23));
+    assert_eq!(out[0].volume, dec!(1271.68108));
+}
+
+/// 字符串写法同样要能解析（兼容两种 JSON 布局）。
+#[test]
+fn data_converter_parses_legacy_string_array() {
+    let raw: Vec<serde_json::Value> = serde_json::from_str(
+        r#"[[1704067200000,"42283.58","42554.57","42261.02","42475.23","1271.68108"]]"#,
+    )
+    .unwrap();
+
+    let out = DataConverter::from_ccxt_array(&raw).expect("convert");
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].close, dec!(42475.23));
 }
 
 // --- CLI-level validation -------------------------------------------------

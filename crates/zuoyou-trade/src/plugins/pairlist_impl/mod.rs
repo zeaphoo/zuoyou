@@ -1,60 +1,24 @@
-// Module exports for pairlist implementations
+//! Pairlist implementations that are part of the build.
+//!
+//! 本文件是 `pairlist_impl` 的**唯一权威模块清单**（此前 `plugins/mod.rs` 用内联模块
+//! 声明，导致本文件从未被读取、且目录下 10 个实现文件从未参与编译）。
+//!
+//! 未接入构建的实现已移至 `src/plugins/wip/pairlist/`，需要时再逐个并入：
+//! `advanced_filters.rs`、`advanced_pairlist.rs`、`additional_filters.rs`、
+//! `filters_extended.rs`、`range_stability.rs`、`market_cap.rs`、`percent_change.rs`、
+//! `cross_market.rs`、`producer.rs`、`remote.rs`。
 
-mod additional_filters;
-mod advanced_pairlist;
-mod interface;
-mod filters_extended;
+pub mod filters;
+pub mod interface;
 pub mod manager;
-pub mod percent_change;
-pub mod range_stability;
 pub mod static_list;
 pub mod volume_list;
 
-pub use additional_filters::{
-    PriceFilter,
-    SpreadFilter,
-    ShuffleFilter,
-    ShuffleFrequency,
+pub use filters::{
+    OffsetFilter, PerformanceFilter, PrecisionFilter, PriceFilter, ShuffleFilter, SpreadFilter,
+    VolatilityFilter,
 };
-pub use advanced_pairlist::{
-    PrecisionFilter,
-    AgeFilter,
-    MarketCapPairList,
-    FullTradesFilter,
-    PerformanceFilter,
-};
-pub use filters_extended::{
-    AgeFilter as ExtendedAgeFilter,
-    PairData,
-    FilterResult,
-    SpreadFilter as ExtendedSpreadFilter,
-    PriceFilter as ExtendedPriceFilter,
-    PrecisionFilter as ExtendedPrecisionFilter,
-    PerformanceFilter as ExtendedPerformanceFilter,
-    ShuffleFilter as ExtendedShuffleFilter,
-    OffsetFilter,
-    DelistFilter,
-    FullTradesFilter as ExtendedFullTradesFilter,
-    VolumeFilter as ExtendedVolumeFilter,
-};
-pub use interface::{IPairList, Tickers, SupportsBacktesting};
-pub use manager::{
-    PairlistManager,
-    PairlistStats,
-    FilterStats,
-    PairlistPerformanceReport,
-};
-pub use percent_change::PercentChangePairList;
-pub use range_stability::RangeStabilityFilter;
+pub use interface::{IPairList, SupportsBacktesting, Tickers};
+pub use manager::{FilterStats, PairlistManager, PairlistPerformanceReport, PairlistStats};
 pub use static_list::StaticPairList;
 pub use volume_list::VolumePairList;
-
-pub mod market_cap;
-pub mod cross_market;
-pub mod producer;
-pub mod remote;
-
-pub use market_cap::{MarketCapPairList, MarketCapConfig};
-pub use cross_market::{CrossMarketPairList, CrossMarketConfig};
-pub use producer::{ProducerPairList, ProducerConfig};
-pub use remote::{RemotePairList, RemoteConfig};
